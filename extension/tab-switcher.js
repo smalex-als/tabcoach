@@ -7,6 +7,7 @@ const FOCUS_TAB_SWITCHER_SEARCH_MESSAGE = "tabcoach:focus-tab-switcher-search";
 const REFRESH_TAB_SWITCHER_MESSAGE = "tabcoach:refresh-tab-switcher";
 const SWITCH_TAB_MESSAGE = "tabcoach:switch-tab";
 const CLOSE_TAB_MESSAGE = "tabcoach:close-tab";
+const CLOSE_DOMAIN_TABS_MESSAGE = "tabcoach:close-domain-tabs";
 const MOVE_TAB_MESSAGE = "tabcoach:move-tab";
 const CREATE_GROUP_MESSAGE = "tabcoach:create-group";
 const SET_TAB_GROUP_MESSAGE = "tabcoach:set-tab-group";
@@ -1528,6 +1529,27 @@ async function closeDuplicateTabsForTab(tab) {
   showShortcutNotification(`Closed ${duplicateTabs.length} duplicate${duplicateTabs.length === 1 ? "" : "s"}`);
 }
 
+async function closeDomainTabs(hostname) {
+  const response = await sendMessage({ type: CLOSE_DOMAIN_TABS_MESSAGE, hostname }).then((result) =>
+    assertResponse(result, "Domain tabs close failed")
+  );
+  const closedTabIds = new Set(response.closedTabIds);
+  tabs = tabs.filter((tab) => !closedTabIds.has(tab.id));
+  if (tabs.length === 0) {
+    window.close();
+    return;
+  }
+
+  refreshDuplicateCounts();
+  refreshVisibleTabs();
+  renderTabs();
+  selectedIndex = Math.min(selectedIndex, Math.max(rows.length - 1, 0));
+  applyRowState();
+
+  const skipped = response.skippedCount > 0 ? `, ${response.skippedCount} skipped` : "";
+  showShortcutNotification(`Closed ${pluralizeCount(closedTabIds.size, "tab")}${skipped}`);
+}
+
 async function toggleBookmark(tabId) {
   const tab = tabs.find((item) => item.id === tabId);
   if (!tab) {
@@ -2228,7 +2250,7 @@ function createContextMenuSeparator() {
   return separator;
 }
 
-function createContextMenuItem(label, onClick, { disabled = false, tone = "", swatchColor = "" } = {}) {
+function createContextMenuItem(label, onClick, { disabled = false, tone = "", swatchColor = "", title = "" } = {}) {
   const item = document.createElement("button");
   item.type = "button";
   item.className = "context-menu-item";
@@ -2249,6 +2271,9 @@ function createContextMenuItem(label, onClick, { disabled = false, tone = "", sw
   }
   if (tone) {
     item.dataset.tone = tone;
+  }
+  if (title) {
+    item.title = title;
   }
   item.addEventListener("click", (event) => {
     event.preventDefault();
@@ -2416,6 +2441,7 @@ function openTabContextMenu(tab, rowIndex, clientX, clientY) {
   const canGroupTab = Boolean(tab && !tab.pinned);
   const canMoveTab = canMoveTabToGroup(tab);
   const duplicateTabs = getDuplicateTabsForTab(tab);
+  const domainTabCount = tab.hostname ? tabs.filter((item) => item.hostname === tab.hostname).length : 0;
   const moveGroupOptions = getMoveTabGroupOptions(tab);
   const sortGroupId = tab.group?.id ?? null;
   const menuItems = [
@@ -2462,6 +2488,14 @@ function openTabContextMenu(tab, rowIndex, clientX, clientY) {
             () => closeDuplicateTabsForTab(tab),
             { tone: "danger" }
           )
+        ]
+      : []),
+    ...(domainTabCount > 1
+      ? [
+          createContextMenuItem(`Close domain tabs (${domainTabCount})`, () => closeDomainTabs(tab.hostname), {
+            tone: "danger",
+            title: `Close all tabs on ${tab.hostname} in this window`
+          })
         ]
       : []),
     createContextMenuItem("Close tab", () => closeTab(tab.id), { tone: "danger" })

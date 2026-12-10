@@ -42,6 +42,7 @@ const REFRESH_TAB_SWITCHER_MESSAGE = "tabcoach:refresh-tab-switcher";
 const NUMERIC_BOOKMARKS_KEY = "numericBookmarks";
 const SWITCH_TAB_MESSAGE = "tabcoach:switch-tab";
 const CLOSE_TAB_MESSAGE = "tabcoach:close-tab";
+const CLOSE_DOMAIN_TABS_MESSAGE = "tabcoach:close-domain-tabs";
 const MOVE_TAB_MESSAGE = "tabcoach:move-tab";
 const CREATE_GROUP_MESSAGE = "tabcoach:create-group";
 const SET_TAB_GROUP_MESSAGE = "tabcoach:set-tab-group";
@@ -953,12 +954,22 @@ function addTabDisplayTitles(items) {
   });
 }
 
+function getWebHostname(url) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === "https:" || protocol === "http:" ? hostname : "";
+  } catch {
+    return "";
+  }
+}
+
 function toTabSwitcherItem(tab, group = null) {
   return {
     id: tab.id,
     windowId: tab.windowId,
     title: tab.title ?? "",
     url: tab.url ?? "",
+    hostname: getWebHostname(tab.url),
     active: Boolean(tab.active),
     pinned: Boolean(tab.pinned),
     favIconUrl: tab.favIconUrl ?? "",
@@ -1836,6 +1847,34 @@ async function closeTabFromSwitcher(tabId, context = {}) {
   assertTabInSwitcherWindow(targetTab, context, "close");
 
   await chrome.tabs.remove(tabId);
+}
+
+async function closeDomainTabsFromSwitcher(hostname, context = {}) {
+  const windowId = getSwitcherContextWindowId(context);
+  if (!Number.isInteger(windowId) || windowId < 0) {
+    throw new Error("Invalid window id");
+  }
+  if (typeof hostname !== "string" || !hostname) {
+    throw new Error("Invalid hostname");
+  }
+
+  const currentTabs = await chrome.tabs.query({ windowId });
+  const matches = currentTabs.filter((tab) => Number.isInteger(tab.id) && getWebHostname(tab.url) === hostname);
+  const results = await Promise.allSettled(matches.map(({ id }) => withTransientRetry(async () => {
+    const tab = await chrome.tabs.get(id);
+    if (tab.windowId !== windowId || getWebHostname(tab.url) !== hostname ||
+        (tab.pendingUrl && getWebHostname(tab.pendingUrl) !== hostname)) {
+      return;
+    }
+
+    await chrome.tabs.remove(id);
+    return id;
+  }, "close-domain-tabs")));
+
+  const closedTabIds = results.flatMap((result) =>
+    result.status === "fulfilled" && result.value !== undefined ? [result.value] : []
+  );
+  return { closedTabIds, skippedCount: matches.length - closedTabIds.length };
 }
 
 async function moveTabFromSwitcher(tabId, index, groupId, context = {}) {
@@ -3945,6 +3984,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       })
       .catch((error) => {
         console.error("Tabcoach group bookmark open failed", error);
+        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      });
+
+    return true;
+  }
+
+  if (message?.type === CLOSE_DOMAIN_TABS_MESSAGE) {
+    void closeDomainTabsFromSwitcher(message.hostname, switcherContext)
+      .then((result) => {
+        sendResponse({ ok: true, ...result });
+      })
+      .catch((error) => {
+        console.error("Tabcoach domain tabs close failed", error);
         sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
       });
 
