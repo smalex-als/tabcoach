@@ -74,7 +74,7 @@ const searchInput = document.getElementById("searchInput");
 const newTabButton = document.getElementById("newTabButton");
 const aiGroupButton = document.getElementById("aiGroupButton");
 const closeButton = document.getElementById("closeButton");
-const sortButtons = [...document.querySelectorAll(".sort-button")];
+const sortButtons = [...document.querySelectorAll("[data-sort-mode]")];
 const shell = document.querySelector(".shell");
 const lastVisitFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -2013,7 +2013,7 @@ function renderLaunchers() {
     if (safeWorkspaces.length > 0) {
       const workspaceTitle = document.createElement("div");
       workspaceTitle.className = "app-launcher-section-title";
-      workspaceTitle.textContent = "Workspaces";
+      workspaceTitle.textContent = "Spaces";
       const workspaceGrid = document.createElement("div");
       workspaceGrid.className = "app-launcher-grid";
 
@@ -2100,7 +2100,7 @@ async function loadWorkspaceLaunchGroups() {
 
   try {
     const response = await sendMessage({ type: GET_WORKSPACE_LAUNCH_GROUPS_MESSAGE }).then((result) =>
-      assertResponse(result, "Could not load workspaces")
+      assertResponse(result, "Could not load spaces")
     );
     renderWorkspaceLaunchGroups(response.groups);
   } catch (error) {
@@ -3499,3 +3499,20 @@ void loadDesktopApps();
 void loadAppBookmarks();
 void loadWorkspaceLaunchGroups();
 void loadTabs();
+
+document.getElementById("dashboardButton").addEventListener("click", async () => {
+  try {
+    const url = chrome.runtime.getURL("dashboard.html");
+    const dashboard = (await chrome.tabs.query({ windowId })).find((tab) => tab.url === url);
+    if (dashboard) {
+      const pinned = await chrome.tabs.update(dashboard.id, { active: true, pinned: true });
+      if (pinned.index !== 0) await chrome.tabs.move(dashboard.id, { index: 0 });
+    } else {
+      await chrome.tabs.create({ windowId, url, pinned: true, index: 0 });
+    }
+    await chrome.windows.update(windowId, { focused: true });
+    closeAfterSwitchIfNeeded();
+  } catch (error) {
+    reportActionError(error);
+  }
+});

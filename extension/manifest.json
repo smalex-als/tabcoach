@@ -27,7 +27,10 @@
         "default": "Ctrl+E",
         "mac": "Command+E"
       },
-      "description": "Show tabs in the current window"
+      "description": "Switch spaces"
+    },
+    "show-quick-view": {
+      "description": "Quick View — switch tabs"
     },
     "previous-tab": {
       "suggested_key": {

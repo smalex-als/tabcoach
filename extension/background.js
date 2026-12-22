@@ -1,3 +1,5 @@
+importScripts("workspace.js");
+
 const DEFAULT_SETTINGS = {
   localServerEnabled: true,
   serverBaseUrl: "http://127.0.0.1:3847",
@@ -806,7 +808,8 @@ async function closeDuplicateTabs(tabs, settings) {
     return;
   }
 
-  const duplicateGroups = findDuplicateGroups(tabs);
+  const protectedWindows = new Set((await workspaceWindows()).flatMap(s => [s.home, s.parked]));
+  const duplicateGroups = findDuplicateGroups(tabs.filter(t => !protectedWindows.has(t.windowId) && !t.url.startsWith(chrome.runtime.getURL(""))));
 
   for (const group of duplicateGroups) {
     const sortedTabs = [...group.tabs].sort(compareTabsForKeep);
@@ -3380,7 +3383,7 @@ async function launchWorkspaceLaunchGroup(groupId, context = {}) {
   const groups = await getWorkspaceLaunchGroups();
   const group = groups.find((item) => item.id === groupId);
   if (!group) {
-    throw new Error("Unknown workspace");
+    throw new Error("Unknown space");
   }
 
   const windowId = getSwitcherContextWindowId(context);
@@ -3394,7 +3397,7 @@ async function launchWorkspaceLaunchGroup(groupId, context = {}) {
 
     const targetWindow = await chrome.windows.get(windowId);
     if (targetWindow.type !== "normal") {
-      throw new Error("Workspace tabs can only open in a normal browser window");
+      throw new Error("Space tabs can only open in a normal browser window");
     }
 
     const windowTabs = await chrome.tabs.query({ windowId });
@@ -3498,7 +3501,8 @@ function notifyTabSwitcherRefresh(windowId = null) {
     .catch(() => {});
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "update") queueWorkspace(restoreWorkspaceWindows);
   void createSyncAlarm();
   void pushSnapshot("installed");
   void logCommandShortcuts().catch((error) => {
@@ -3541,15 +3545,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 chrome.action.onClicked.addListener((tab) => {
-  void (async () => {
-    if (await focusTabSwitcherPopup(tab)) {
-      return;
-    }
-
-    await openTabSwitcherPopup();
-  })().catch((error) => {
-    console.error("Tabcoach tab switcher action click failed", error);
-  });
+  queueWorkspace(() => openDashboard(tab.windowId));
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -3560,17 +3556,21 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.tabs.onCreated.addListener((tab) => {
   markTabCreated(tab?.id);
+  queueWorkspace(() => withTransientRetry(() => includeWorkspaceTab(tab), "workspace-new-tab"));
   notifyTabSwitcherRefresh(tab?.windowId);
   scheduleSync("tab-created");
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab.url === dashboardUrl && changeInfo.status === "complete") {
+    queueWorkspace(() => pinDashboard(tabId));
+  }
   if (typeof tabId === "number") {
     cleanupRecentTabCreations();
   }
   if (changeInfo?.url || changeInfo?.status === "complete") {
     const isFinal = changeInfo?.status === "complete";
-    void maybePlaceNewTabNearSimilar(tabId, { final: isFinal })
+    void workspaceState(tab.windowId).then(state => state ? true : maybePlaceNewTabNearSimilar(tabId, { final: isFinal }))
       .then((placed) => (isFinal && !placed ? maybeSmartGroupNewTab(tabId) : undefined))
       .catch((error) => {
         console.warn("Tabcoach tab placement failed", error);
@@ -4034,6 +4034,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "show-tab-switcher") {
+    queueWorkspace(() => openSpaceSwitcher(tab));
+    return;
+  }
+
+  if (command === "show-quick-view") {
     void (async () => {
       if (await focusTabSwitcherPopup(tab)) {
         return;

@@ -115,16 +115,16 @@ function readWorkspaceLaunchGroups() {
   try {
     parsed = JSON.parse(rawValue);
   } catch {
-    return { groups: [], error: "Workspace JSON is invalid" };
+    return { groups: [], error: "Space JSON is invalid" };
   }
 
   if (!Array.isArray(parsed)) {
-    return { groups: [], error: "Workspace JSON must be an array" };
+    return { groups: [], error: "Space JSON must be an array" };
   }
 
   const groups = sanitizeWorkspaceLaunchGroups(parsed);
   if (groups.length === 0 && parsed.length > 0) {
-    return { groups: [], error: "Each workspace needs a label and at least one URL" };
+    return { groups: [], error: "Each space needs a label and at least one URL" };
   }
 
   return { groups, error: "" };

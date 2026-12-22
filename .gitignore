@@ -7,3 +7,4 @@ tabcoach-events.jsonl
 data/
 code-repos.md
 .env
+extension/dashboard.bundle.*
