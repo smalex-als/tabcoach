@@ -1,8 +1,6 @@
 const GET_TAB_SWITCHER_ITEMS_MESSAGE = "tabcoach:get-tab-switcher-items";
 const CREATE_TAB_MESSAGE = "tabcoach:create-tab";
 const DUPLICATE_TAB_MESSAGE = "tabcoach:duplicate-tab";
-const JUMP_NUMERIC_BOOKMARK_MESSAGE = "tabcoach:jump-numeric-bookmark";
-const POPUP_NUMERIC_BOOKMARK_COMMAND_MESSAGE = "tabcoach:popup-numeric-bookmark-command";
 const FOCUS_TAB_SWITCHER_SEARCH_MESSAGE = "tabcoach:focus-tab-switcher-search";
 const REFRESH_TAB_SWITCHER_MESSAGE = "tabcoach:refresh-tab-switcher";
 const SWITCH_TAB_MESSAGE = "tabcoach:switch-tab";
@@ -31,7 +29,6 @@ const SUGGEST_TAB_GROUPS_MESSAGE = "tabcoach:suggest-tab-groups";
 const APPLY_TAB_GROUPS_MESSAGE = "tabcoach:apply-tab-groups";
 const SUGGEST_GROUP_FOR_TAB_MESSAGE = "tabcoach:suggest-group-for-tab";
 const RESOLVE_SMART_GROUP_PROMPT_MESSAGE = "tabcoach:resolve-smart-group-prompt";
-const NUMERIC_BOOKMARKS_KEY = "numericBookmarks";
 const SWITCHER_OPEN_LEFT_KEY = "switcherOpenLeft";
 const SHOW_RECENT_TAB_INDENT_KEY = "showRecentTabIndent";
 const FOCUSED_GROUPS_KEY = "focusedGroupIdsByWindow";
@@ -82,8 +79,6 @@ document.body.classList.toggle("window-blurred", !document.hasFocus());
 
 let tabs = [];
 let duplicateCountsByTabId = new Map();
-let numericBookmarks = {};
-let numericBookmarkSlotsByNormalizedUrl = new Map();
 let tabLabelsByUrl = {};
 let visibleTabs = [];
 let rows = [];
@@ -345,20 +340,6 @@ function applyTabLabels(items) {
 
 function setTabs(nextTabs) {
   tabs = applyTabLabels(dedupeTabsById(nextTabs));
-}
-
-function refreshNumericBookmarkSlots() {
-  numericBookmarkSlotsByNormalizedUrl = new Map();
-
-  Object.entries(numericBookmarks).forEach(([slot, bookmark]) => {
-    if (!bookmark?.normalizedUrl) {
-      return;
-    }
-
-    const slots = numericBookmarkSlotsByNormalizedUrl.get(bookmark.normalizedUrl) ?? [];
-    slots.push(slot);
-    numericBookmarkSlotsByNormalizedUrl.set(bookmark.normalizedUrl, slots);
-  });
 }
 
 function setError(message) {
@@ -640,11 +621,6 @@ function getRowIndexForTabOrGroup(tabId) {
   }
 
   return getRowIndexForTabId(tabId);
-}
-
-function getNumericShortcutSlot(event) {
-  const match = event.code.match(/^Digit([0-9])$/);
-  return match ? match[1] : null;
 }
 
 function closeAfterSwitchIfNeeded() {
@@ -1454,40 +1430,6 @@ async function duplicateTab(tabId) {
     assertResponse(result, "Tab duplicate failed")
   );
   insertDuplicatedTab(tabId, response.tab);
-  closeAfterSwitchIfNeeded();
-}
-
-async function assignNumericBookmark(slot) {
-  const tabId = getSelectedTabId();
-  const tab = tabs.find((item) => item.id === tabId);
-  if (!tab?.url) {
-    return;
-  }
-
-  numericBookmarks = {
-    ...numericBookmarks,
-    [slot]: {
-      title: tab.displayTitle || tab.title || tab.url || "Untitled tab",
-      url: tab.url,
-      tabId: tab.id,
-      windowId: tab.windowId,
-      normalizedUrl: normalizeUrl(tab.url),
-      assignedAt: new Date().toISOString()
-    }
-  };
-  await chrome.storage.sync.set({ [NUMERIC_BOOKMARKS_KEY]: numericBookmarks });
-  refreshNumericBookmarkSlots();
-  renderTabs();
-  selectedIndex = getRowIndexForTabId(tabId);
-  applyRowState();
-  showShortcutNotification(`Bookmark ${slot} saved`);
-}
-
-async function jumpToNumericBookmark(slot) {
-  const bookmark = numericBookmarks[slot];
-  await sendMessage({ type: JUMP_NUMERIC_BOOKMARK_MESSAGE, slot, bookmark }).then((response) =>
-    assertResponse(response, `No numeric bookmark saved in slot ${slot}`)
-  );
   closeAfterSwitchIfNeeded();
 }
 
@@ -3086,15 +3028,6 @@ function renderTabs({ scrollBlock = "nearest", updateRowState = true } = {}) {
       tabTitle.appendChild(duplicatePill);
     }
 
-    const numericSlots = numericBookmarkSlotsByNormalizedUrl.get(normalizeUrl(tab.url)) ?? [];
-    numericSlots.forEach((slot) => {
-      const slotPill = document.createElement("span");
-      slotPill.className = "numeric-bookmark-pill";
-      slotPill.textContent = slot;
-      slotPill.title = `Ctrl+${slot} jumps to this numeric bookmark`;
-      tabTitle.appendChild(slotPill);
-    });
-
     const tabUrl = document.createElement("div");
     tabUrl.className = "tab-url";
     tabUrl.textContent = formatTabDetails(tab);
@@ -3151,14 +3084,11 @@ async function loadTabs({ preserveScroll = false } = {}) {
       assertResponse(result, "Could not load tabs")
     );
     const stored = await chrome.storage.sync.get({
-      [NUMERIC_BOOKMARKS_KEY]: {},
       [SWITCHER_OPEN_LEFT_KEY]: false,
       [SHOW_RECENT_TAB_INDENT_KEY]: true
     });
-    numericBookmarks = stored[NUMERIC_BOOKMARKS_KEY] || {};
     keepOpenAfterSwitch = Boolean(stored[SWITCHER_OPEN_LEFT_KEY]);
     showRecentTabIndent = stored[SHOW_RECENT_TAB_INDENT_KEY] !== false;
-    refreshNumericBookmarkSlots();
     tabLabelsByUrl = await loadStoredTabLabels();
     setTabs(response.tabs);
     focusedGroupId = await loadStoredFocusedGroupId();
@@ -3230,18 +3160,12 @@ aiGroupButton.addEventListener("click", () => {
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "sync" || (!changes[NUMERIC_BOOKMARKS_KEY] && !changes[SHOW_RECENT_TAB_INDENT_KEY])) {
+  if (areaName !== "sync" || !changes[SHOW_RECENT_TAB_INDENT_KEY]) {
     return;
   }
 
   const selectedTabId = getSelectedTabId();
-  if (changes[NUMERIC_BOOKMARKS_KEY]) {
-    numericBookmarks = changes[NUMERIC_BOOKMARKS_KEY].newValue || {};
-    refreshNumericBookmarkSlots();
-  }
-  if (changes[SHOW_RECENT_TAB_INDENT_KEY]) {
-    showRecentTabIndent = changes[SHOW_RECENT_TAB_INDENT_KEY].newValue !== false;
-  }
+  showRecentTabIndent = changes[SHOW_RECENT_TAB_INDENT_KEY].newValue !== false;
   renderTabs();
   selectedIndex = getRowIndexForTabOrGroup(selectedTabId);
   applyRowState();
@@ -3331,37 +3255,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true });
     return true;
   }
-
-  if (message?.type !== POPUP_NUMERIC_BOOKMARK_COMMAND_MESSAGE || message.windowId !== windowId) {
-    return false;
-  }
-
-  const slot = String(message.slot);
-  if (!/^[0-9]$/.test(slot)) {
-    sendResponse({ ok: false, error: "Invalid numeric bookmark slot" });
-    return true;
-  }
-
-  if (message.action === "assign") {
-    void assignNumericBookmark(slot)
-      .then(() => {
-        sendResponse({ ok: true });
-      })
-      .catch((error) => {
-        reportActionError(error);
-        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
-      });
-    return true;
-  }
-
-  if (message.action === "jump") {
-    sendResponse({ ok: true });
-    void jumpToNumericBookmark(slot).catch(reportActionError);
-    return false;
-  }
-
-  sendResponse({ ok: false, error: "Invalid numeric bookmark action" });
-  return true;
 });
 
 document.addEventListener("keydown", (event) => {
@@ -3431,19 +3324,6 @@ document.addEventListener("keydown", (event) => {
         return;
       }
     }
-  }
-
-  const numericSlot = getNumericShortcutSlot(event);
-  if (event.ctrlKey && !event.metaKey && !event.altKey && numericSlot) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.shiftKey) {
-      void assignNumericBookmark(numericSlot).catch(reportActionError);
-      return;
-    }
-
-    void jumpToNumericBookmark(numericSlot).catch(reportActionError);
-    return;
   }
 
   if (event.key === "Escape") {

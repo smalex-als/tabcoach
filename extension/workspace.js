@@ -182,8 +182,14 @@ async function moveToWorkspace(dashboard, tabId, project) {
   if (state.name && !state.parked) {
     await ensureParkedWindow(home, state, await chrome.tabs.query({ windowId: home }));
   }
+  const destination = state.name ? state.parked : home;
+  const restored = await resumeSpace(destination, project, false);
+  if (restored != null) {
+    await chrome.tabs.group({ groupId: restored, tabIds: tab.id });
+    return;
+  }
   const groupId = await chrome.tabs.group({
-    createProperties: { windowId: state.name ? state.parked : home },
+    createProperties: { windowId: destination },
     tabIds: tab.id,
   });
   await chrome.tabGroups.update(groupId, { title: project.name, color: project.color });
@@ -276,6 +282,13 @@ chrome.windows.onRemoved.addListener((id) =>
   queueWorkspace(async () => {
     for (const state of await workspaceWindows()) {
       if (state.home !== id && state.parked !== id) continue;
+      if (state.parked === id && state.name) {
+        // The active group still exists even if its companion window was closed.
+        await chrome.storage.local.set({
+          [workspaceKey(state.home)]: { name: state.name, color: state.color },
+        });
+        continue;
+      }
       await chrome.storage.local.remove(workspaceKey(state.home));
       if (state.home === id && state.parked) {
         await chrome.windows.update(state.parked, { state: "normal" });
@@ -288,7 +301,10 @@ chrome.windows.onRemoved.addListener((id) =>
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.url !== dashboardUrl || !sender.tab || sender.tab.incognito) return;
   if (message?.type === "tabcoach:recover-workspace") {
-    queueWorkspace(() => recoverWorkspace(sender.tab.windowId)).then(
+    queueWorkspace(async () => {
+      await reconnectRestoredWindows();
+      return recoverWorkspace(sender.tab.windowId);
+    }).then(
       () => respond({ ok: true }),
       (error) => respond({ ok: false, error: error.message }),
     );
@@ -298,7 +314,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   queueWorkspace(() =>
     message.type === "tabcoach:move-to-workspace"
       ? moveToWorkspace(sender.tab, message.tabId, message.project)
-      : switchWorkspace(sender.tab, message.project),
+      : selectSavedSpace(sender.tab, message.project, { resume: message.resume }),
   ).then(
     () => respond({ ok: true }),
     (error) => respond({ ok: false, error: error.message }),
@@ -348,7 +364,7 @@ async function chooseSpace(home, name) {
   if (name && (!project || project.archive)) throw new Error("This space no longer exists.");
   const dashboard = await openDashboard(home, { activate: !project });
   if (project) {
-    await switchWorkspace(dashboard, project, { activateRecent: true });
+    await selectSavedSpace(dashboard, project, { activateRecent: true });
   } else {
     await chrome.windows.update(home, { focused: true });
   }
@@ -367,4 +383,45 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     (error) => respond({ ok: false, error: error.message }),
   );
   return true;
+});
+
+// Resolve the live tab strip after queued space switches, regardless of the
+// Dashboard sort order or the URL once assigned to this shortcut.
+async function switchByNumber(digit, tab) {
+  if (!Number.isInteger(digit) || digit < 0 || digit > 9) return;
+  const source = tab ?? (await getFocusedActiveTab());
+  if (!source || source.incognito) return;
+  const url = source.pendingUrl || source.url || "";
+  const popup = isTabSwitcherUrl(url) || url.startsWith(spacePickerUrl + "?");
+  const home = popup ? Number(new URL(url).searchParams.get("windowId")) : source.windowId;
+  const win = await chrome.windows.get(home, { populate: true });
+  if (win.incognito || win.type !== "normal") return;
+  const tabs = win.tabs;
+  const address = (t) => t.pendingUrl || t.url || "";
+  if (tabs.some((t) => address(t).startsWith(chrome.runtime.getURL("parked.html#")))) return;
+  const dashboard = tabs.find((t) => address(t) === dashboardUrl && t.active);
+  if (digit === 0 && !dashboard) {
+    await openDashboard(home);
+    if (popup) await chrome.windows.update(home, { focused: true });
+  } else {
+    const pages = tabs.filter((t) => address(t) !== dashboardUrl && !isTabSwitcherUrl(address(t)));
+    const target =
+      digit === 0
+        ? pages.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0]
+        : pages.sort((a, b) => a.index - b.index)[digit - 1];
+    if (!target) return;
+    await switchToTab(target.id, { windowId: home, source: "chrome-extension:tab-number" });
+  }
+  if (popup && !(await getSettings()).switcherOpenLeft) await chrome.tabs.remove(source.id);
+}
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type !== "tabcoach:number" || !sender.tab) return;
+  if (
+    sender.url !== dashboardUrl &&
+    !isTabSwitcherUrl(sender.url) &&
+    !sender.url?.startsWith(spacePickerUrl + "?")
+  )
+    return;
+  queueWorkspace(() => switchByNumber(message.digit, sender.tab));
 });

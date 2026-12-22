@@ -6,9 +6,13 @@ import {
   nameOf,
   type Link,
   type Project,
+  type Snapshot,
 } from "./model.ts";
 
+type Backup = { history: Snapshot[]; empty?: boolean; windowId: number };
 export const orderKey = "dashboard.workspaceOrder";
+export const notesKey = (name: string) => "space.notes." + name;
+export const backupKey = (name: string) => "space.autosave." + name;
 const prefix = "dashboard.project.";
 export const key = (name: string) => prefix + name;
 
@@ -41,9 +45,10 @@ async function bookmarks() {
   );
 }
 
-export async function switchWorkspace(project?: Project) {
+export async function switchWorkspace(project?: Project, resume = true) {
   const result = await chrome.runtime.sendMessage({
     type: "tabcoach:switch-workspace",
+    resume,
     project: project && { name: project.name, color: project.color },
   });
   if (!result?.ok) throw new Error(result?.error || "Could not switch space");
@@ -130,6 +135,9 @@ export async function read() {
     tabs.push(...(await chrome.tabs.query({ windowId: state.parked })));
   }
   const projects = storedProjects(records);
+  const backups = new Map(projects.map((p) => [p.name, records[backupKey(p.name)] as Backup | undefined]));
+  const saveError = (await chrome.storage.session.get("space.saveError"))["space.saveError"] as
+    string | undefined;
   const namedGroups = groups.map((g) => ({ ...g, name: nameOf(g.title) }));
   const pages = tabs.flatMap((t) => {
     if (t.incognito || t.id == null || !t.url || t.url.startsWith(chrome.runtime.getURL(""))) return [];
@@ -148,6 +156,8 @@ export async function read() {
     pages,
     projects,
     archived: storedProjects(records, true),
+    backups,
+    saveError,
     groups: namedGroups,
     resources,
     paired: Boolean(state?.parked),
@@ -186,8 +196,8 @@ export async function assign(id: number, project: Project) {
   if (!result?.ok) throw new Error(result?.error || "Could not move tab");
 }
 
-export async function openLinks(links: Link[], project?: Project) {
-  if (project && (await currentSpace())?.name !== project.name) await switchWorkspace(project);
+export async function openLinks(links: Link[], project?: Project, resume = true) {
+  if (project && (await currentSpace())?.name !== project.name) await switchWorkspace(project, resume);
   const group = project && (await groupFor(project.name));
   const tabs = (await chrome.tabs.query({ currentWindow: true })).filter(
     (t) => !project || (group && t.groupId === group.id),
@@ -256,6 +266,8 @@ export async function editSpace(name: string, title: string, color: string) {
   const folder = folders.find((f) => f.title === name);
   const changes: Record<string, unknown> = { [key(title)]: { ...project, name: title, color } };
   if (state?.name === name) changes[stateKey] = { ...state, name: title, color };
+  if (renamed && records[notesKey(name)]) changes[notesKey(title)] = records[notesKey(name)];
+  if (renamed && records[backupKey(name)]) changes[backupKey(title)] = records[backupKey(name)];
   if (renamed && Array.isArray(records[orderKey]))
     changes[orderKey] = records[orderKey].map((n) => (n === name ? title : n));
   if (group) await chrome.tabGroups.update(group.id, { title, color: color as chrome.tabGroups.Color });
@@ -267,14 +279,18 @@ export async function editSpace(name: string, title: string, color: string) {
     if (folder) await chrome.bookmarks.update(folder.id, { title: name });
     throw error;
   }
-  if (renamed) await chrome.storage.local.remove(key(name));
+  if (renamed) await chrome.storage.local.remove([key(name), backupKey(name), notesKey(name)]);
 }
 
 export async function archiveSpace(name: string) {
-  const { project, state, group } = await spaceContext(name);
+  const { project, records, state, group } = await spaceContext(name);
   if (project.archive) throw new Error("This space is already archived.");
   const tabs = group ? await chrome.tabs.query({ groupId: group.id, windowId: group.windowId }) : [];
   const links = tabs.map((t) => ({ title: t.title || t.url || "", url: t.url || "" }));
+  const backup = records[backupKey(name)] as Backup | undefined;
+  if (!group && backup && !backup.empty && !(await chrome.windows.get(backup.windowId).catch(() => null))) {
+    links.push(...(backup.history[0]?.links || []));
+  }
   if (tabs.some((t, i) => t.id == null || t.pinned || t.pendingUrl || !canArchive(links[i]!.url)))
     throw new Error(
       "Only web pages and blank new tabs can be archived. Move other tabs out of the space and wait for pages to load.",
@@ -324,7 +340,7 @@ export async function restoreSpace(name: string) {
   const { project } = await spaceContext(name);
   const { archive, ...restored } = project;
   if (!archive) throw new Error("This space is already active.");
-  await switchWorkspace(restored);
+  await switchWorkspace(restored, false);
   const group = await groupFor(name);
   const open = group ? await chrome.tabs.query({ groupId: group.id }) : [];
   const home = await chrome.windows.getCurrent();

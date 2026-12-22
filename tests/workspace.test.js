@@ -13,6 +13,7 @@ function loadWorker() {
   };
   const context = vm.createContext({ chrome, console });
   vm.runInContext(source, context);
+  context.selectSavedSpace = context.switchWorkspace;
   return context;
 }
 
@@ -298,4 +299,46 @@ test("picker activates the destination before parking the source, without flashi
     ["activate", 1],
     ["focus", 7],
   ]);
+});
+
+test("number shortcuts use current tab positions and Ctrl+0 returns to the most recent page", async () => {
+  const worker = loadWorker();
+  const dash = { id: 1, index: 0, url: "chrome-extension://test/dashboard.html", active: true };
+  const first = { id: 2, index: 1, url: "https://example.test/", lastAccessed: 5, pinned: true };
+  const recent = { id: 3, index: 2, url: first.url, lastAccessed: 20 };
+  const win = { type: "normal", tabs: [recent, dash, first] };
+  const actions = [];
+  worker.chrome.windows.get = async (id) => {
+    assert.equal(id, 7);
+    return win;
+  };
+  worker.isTabSwitcherUrl = () => false;
+  worker.switchToTab = async (id) => actions.push(id);
+  worker.openDashboard = async (id) => actions.push("dashboard" + id);
+  const press = (n) => worker.switchByNumber(n, { windowId: 7 });
+  await press(1);
+  await press(2);
+  await press(9);
+  await press(0);
+  dash.active = false;
+  await press(0);
+  recent.index = 1;
+  first.index = 2;
+  await press(1);
+  win.tabs = [dash];
+  dash.active = true;
+  await press(0);
+  assert.deepEqual(actions, [2, 3, 3, "dashboard7", 3]);
+});
+
+test("number shortcuts ignore private and parked windows", async () => {
+  const worker = loadWorker();
+  const win = { type: "normal", incognito: true, tabs: [] };
+  worker.chrome.windows.get = async () => win;
+  worker.isTabSwitcherUrl = () => false;
+  worker.openDashboard = () => assert.fail("unexpected Dashboard");
+  await worker.switchByNumber(0, { windowId: 8 });
+  win.incognito = false;
+  win.tabs.push({ url: "chrome-extension://test/parked.html#7" });
+  await worker.switchByNumber(0, { windowId: 8 });
 });

@@ -1,4 +1,5 @@
-importScripts("workspace.js");
+importScripts("workspace.js", "autosave.js");
+registerSpaceAutosave();
 
 const DEFAULT_SETTINGS = {
   localServerEnabled: true,
@@ -30,18 +31,14 @@ const LEFT_SWITCHER_POPUP_WIDTH = 800;
 const NEW_TAB_DUPLICATE_GRACE_MS = 3 * 60 * 1000;
 const TRANSIENT_RETRY_ATTEMPTS = 4;
 const TRANSIENT_RETRY_DELAY_MS = 500;
-const NUMERIC_BOOKMARK_BADGE_MS = 1500;
 const ACTION_TITLE = "Tabcoach";
 const BACKGROUND_BUILD = "smart-group-10";
 const TAB_SWITCHER_PAGE = "tab-switcher.html";
 const GET_TAB_SWITCHER_ITEMS_MESSAGE = "tabcoach:get-tab-switcher-items";
 const CREATE_TAB_MESSAGE = "tabcoach:create-tab";
 const DUPLICATE_TAB_MESSAGE = "tabcoach:duplicate-tab";
-const JUMP_NUMERIC_BOOKMARK_MESSAGE = "tabcoach:jump-numeric-bookmark";
-const POPUP_NUMERIC_BOOKMARK_COMMAND_MESSAGE = "tabcoach:popup-numeric-bookmark-command";
 const FOCUS_TAB_SWITCHER_SEARCH_MESSAGE = "tabcoach:focus-tab-switcher-search";
 const REFRESH_TAB_SWITCHER_MESSAGE = "tabcoach:refresh-tab-switcher";
-const NUMERIC_BOOKMARKS_KEY = "numericBookmarks";
 const SWITCH_TAB_MESSAGE = "tabcoach:switch-tab";
 const CLOSE_TAB_MESSAGE = "tabcoach:close-tab";
 const CLOSE_DOMAIN_TABS_MESSAGE = "tabcoach:close-domain-tabs";
@@ -83,8 +80,8 @@ const SMART_GROUP_PROMPT_TTL_MS = 10 * 60 * 1000;
 const SMART_GROUP_MODES = new Set(["off", "ask", "auto"]);
 const BOOKMARK_FOLDER_TITLE = "Tabcoach";
 const APP_BOOKMARK_FOLDER_TITLE = "App Bookmarks";
-const ASSIGN_NUMERIC_BOOKMARK_COMMAND_PREFIX = "assign-numeric-bookmark-";
-const JUMP_NUMERIC_BOOKMARK_COMMAND_PREFIX = "jump-numeric-bookmark-";
+// Keep existing Chrome command IDs so custom Control shortcuts survive updates.
+const TAB_NUMBER_COMMAND_PREFIX = "jump-numeric-bookmark-";
 const PREVIOUS_TAB_COMMAND = "previous-tab";
 const NEXT_TAB_IN_HISTORY_COMMAND = "next-tab-in-history";
 const TAB_ACTIVATION_HISTORY_KEY = "tabActivationHistory";
@@ -109,18 +106,11 @@ const TRACKING_PARAMS = new Set([
 ]);
 
 let pendingSyncTimer = null;
-let badgeResetTimer = null;
 let tabSwitcherPopupWindowId = null;
 let tabSwitcherSourceWindowId = null;
 let settingsCache = null;
 let tabActivationHistoryLoaded = false;
 let tabActivationHistoryLoadPromise = null;
-let lastServerHealth = {
-  ok: null,
-  checkedAt: null,
-  message: "Not checked yet",
-  badgeText: ""
-};
 const recentTabCreations = new Map();
 const smartGroupEvaluatedTabIds = new Set();
 let smartGroupRequestsInFlight = 0;
@@ -527,13 +517,6 @@ async function setServerHealth(ok, message, badgeText = "") {
         : badgeText || "OK"
     : "ERR";
 
-  lastServerHealth = {
-    ok,
-    checkedAt: new Date().toISOString(),
-    message,
-    badgeText: visibleBadgeText
-  };
-
   if (ok) {
     await chrome.action.setBadgeBackgroundColor({ color: badgeText ? "#b42318" : "#15803d" });
     await chrome.action.setBadgeText({ text: visibleBadgeText });
@@ -551,41 +534,9 @@ async function setLocalModeBadge(badgeText = "") {
   const visibleBadgeText =
     settings.badgeMode === "health" ? "OFF" : settings.badgeMode === "duplicates" ? badgeText : badgeText || "";
 
-  lastServerHealth = {
-    ok: true,
-    checkedAt: new Date().toISOString(),
-    message: "Local server disabled",
-    badgeText: visibleBadgeText
-  };
-
   await chrome.action.setBadgeBackgroundColor({ color: badgeText ? "#b42318" : "#4b5563" });
   await chrome.action.setBadgeText({ text: visibleBadgeText });
   await chrome.action.setTitle({ title: `${ACTION_TITLE}: local server disabled` });
-}
-
-async function restoreServerHealthBadge() {
-  if (lastServerHealth.ok === true) {
-    await chrome.action.setBadgeText({ text: lastServerHealth.badgeText });
-    if (lastServerHealth.message === "Local server disabled") {
-      await chrome.action.setBadgeBackgroundColor({ color: lastServerHealth.badgeText ? "#b42318" : "#4b5563" });
-      await chrome.action.setTitle({ title: `${ACTION_TITLE}: local server disabled` });
-      return;
-    }
-
-    await chrome.action.setBadgeBackgroundColor({ color: lastServerHealth.badgeText ? "#b42318" : "#15803d" });
-    await chrome.action.setTitle({ title: `${ACTION_TITLE}: server ok` });
-    return;
-  }
-
-  if (lastServerHealth.ok === false) {
-    await chrome.action.setBadgeBackgroundColor({ color: "#b42318" });
-    await chrome.action.setBadgeText({ text: "ERR" });
-    await chrome.action.setTitle({ title: `${ACTION_TITLE}: server error - ${lastServerHealth.message}` });
-    return;
-  }
-
-  await chrome.action.setBadgeText({ text: "" });
-  await chrome.action.setTitle({ title: ACTION_TITLE });
 }
 
 function logDuplicateGroups(duplicateGroups) {
@@ -809,6 +760,14 @@ async function closeDuplicateTabs(tabs, settings) {
   }
 
   const protectedWindows = new Set((await workspaceWindows()).flatMap(s => [s.home, s.parked]));
+  // Chrome can assign new window IDs before the restored pair reconnects.
+  if (tabs.some(t => t.url.startsWith(chrome.runtime.getURL("parked.html#")))) {
+    for (const tab of tabs) {
+      if (tab.url === dashboardUrl || tab.url.startsWith(chrome.runtime.getURL("parked.html#"))) {
+        protectedWindows.add(tab.windowId);
+      }
+    }
+  }
   const duplicateGroups = findDuplicateGroups(tabs.filter(t => !protectedWindows.has(t.windowId) && !t.url.startsWith(chrome.runtime.getURL(""))));
 
   for (const group of duplicateGroups) {
@@ -1286,19 +1245,6 @@ async function getFocusedActiveTab(commandTab = null) {
   return lastFocusedTab ?? null;
 }
 
-function getNumericBookmarkCommandSlot(command, prefix) {
-  if (typeof command !== "string" || !command.startsWith(prefix)) {
-    return null;
-  }
-
-  const slot = Number(command.slice(prefix.length));
-  if (!Number.isInteger(slot) || slot < 0 || slot > 9) {
-    return null;
-  }
-
-  return slot;
-}
-
 function getTabSwitcherSourceWindowId(commandTab = null) {
   if (typeof commandTab?.url !== "string") {
     return null;
@@ -1318,174 +1264,6 @@ function getTabSwitcherSourceWindowId(commandTab = null) {
   }
 }
 
-function truncateNotificationText(text, maxLength = 72) {
-  const value = typeof text === "string" ? text.trim() : "";
-  if (value.length <= maxLength) {
-    return value;
-  }
-
-  return `${value.slice(0, maxLength - 3)}...`;
-}
-
-async function showShortcutPageNotification(tabId, message) {
-  if (typeof tabId !== "number") {
-    return;
-  }
-
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      func: (text) => {
-        const hostId = "__tabcoach_shortcut_toast";
-        const existingHost = document.getElementById(hostId);
-        if (existingHost) {
-          existingHost.remove();
-        }
-
-        const host = document.createElement("div");
-        host.id = hostId;
-        Object.assign(host.style, {
-          all: "initial",
-          position: "fixed",
-          bottom: "20px",
-          right: "20px",
-          zIndex: "2147483647",
-          pointerEvents: "none",
-          userSelect: "none",
-          WebkitUserSelect: "none"
-        });
-
-        const shadow = host.attachShadow({ mode: "open" });
-        const style = document.createElement("style");
-        style.textContent = `
-          .toast {
-            box-sizing: border-box;
-            max-width: 220px;
-            padding: 8px 11px;
-            border-radius: 8px;
-            background: rgba(15, 23, 42, 0.94);
-            color: #fff;
-            font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
-            white-space: normal;
-            word-break: break-word;
-            pointer-events: none;
-            user-select: none;
-            -webkit-user-select: none;
-            -webkit-touch-callout: none;
-          }
-
-          .toast::selection {
-            background: transparent;
-          }
-        `;
-
-        const toast = document.createElement("div");
-        toast.className = "toast";
-        toast.textContent = text;
-        shadow.append(style, toast);
-        document.documentElement.appendChild(host);
-
-        setTimeout(() => {
-          host.remove();
-        }, 1100);
-      },
-      args: [message]
-    });
-  } catch (error) {
-    console.warn("Tabcoach shortcut notification failed", error);
-  }
-}
-
-async function showNumericBookmarkFeedback(slot, action, tab = null, title = "") {
-  await chrome.action.setBadgeBackgroundColor({ color: action === "assign" ? "#2563eb" : "#7c3aed" });
-  await chrome.action.setBadgeText({ text: String(slot) });
-  await chrome.action.setTitle({
-    title: `${ACTION_TITLE}: numeric bookmark ${slot} ${action === "assign" ? "saved" : "opened"}`
-  });
-  if (action === "assign") {
-    await showShortcutPageNotification(tab?.id, `Bookmark ${slot} saved`);
-  }
-
-  if (badgeResetTimer !== null) {
-    clearTimeout(badgeResetTimer);
-  }
-
-  badgeResetTimer = setTimeout(() => {
-    badgeResetTimer = null;
-    void restoreServerHealthBadge();
-  }, NUMERIC_BOOKMARK_BADGE_MS);
-}
-
-async function showNumericBookmarkCommandError(slot, tab, error) {
-  await showShortcutPageNotification(
-    tab?.id,
-    `Bookmark ${slot} failed - ${truncateNotificationText(getErrorMessage(error), 56)}`
-  );
-}
-
-async function assignNumericBookmarkFromActiveTab(slot, commandTab = null) {
-  const activeTab = await getFocusedActiveTab(commandTab);
-  if (!activeTab?.url || typeof activeTab.url !== "string") {
-    throw new Error("No active tab URL to save as a numeric bookmark");
-  }
-
-  const stored = await chrome.storage.sync.get({ [NUMERIC_BOOKMARKS_KEY]: {} });
-  const numericBookmarks = stored[NUMERIC_BOOKMARKS_KEY] || {};
-  await chrome.storage.sync.set({
-    [NUMERIC_BOOKMARKS_KEY]: {
-      ...numericBookmarks,
-      [slot]: {
-        title: activeTab.title || activeTab.url || "Untitled tab",
-        url: activeTab.url,
-        tabId: activeTab.id,
-        windowId: activeTab.windowId,
-        normalizedUrl: normalizeUrl(activeTab.url),
-        assignedAt: new Date().toISOString()
-      }
-    }
-  });
-
-  await showNumericBookmarkFeedback(slot, "assign", activeTab, activeTab.title || activeTab.url);
-}
-
-async function jumpToNumericBookmarkSlot(slot, commandTab = null) {
-  const activeTab = await getFocusedActiveTab(commandTab);
-  const windowId = typeof activeTab?.windowId === "number" ? activeTab.windowId : await getFocusedWindowId();
-  const stored = await chrome.storage.sync.get({ [NUMERIC_BOOKMARKS_KEY]: {} });
-  const bookmark = stored[NUMERIC_BOOKMARKS_KEY]?.[slot];
-
-  const targetTab = await jumpToNumericBookmark(bookmark, { windowId }, slot);
-  await showNumericBookmarkFeedback(slot, "jump", targetTab, bookmark?.title || bookmark?.url);
-}
-
-async function forwardNumericBookmarkCommandToPopup(action, slot, commandTab = null) {
-  const sourceWindowId = getTabSwitcherSourceWindowId(commandTab) ?? tabSwitcherSourceWindowId;
-  if (typeof commandTab?.windowId !== "number" || typeof sourceWindowId !== "number") {
-    return false;
-  }
-
-  if (getTabSwitcherSourceWindowId(commandTab) === null && commandTab.windowId !== tabSwitcherPopupWindowId) {
-    return false;
-  }
-
-  tabSwitcherPopupWindowId = commandTab.windowId;
-  tabSwitcherSourceWindowId = sourceWindowId;
-
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: POPUP_NUMERIC_BOOKMARK_COMMAND_MESSAGE,
-      action,
-      slot,
-      windowId: sourceWindowId
-    });
-    return Boolean(response?.ok);
-  } catch (error) {
-    console.warn("Tabcoach popup numeric bookmark command forwarding failed", error);
-    return false;
-  }
-}
-
 async function logCommandShortcuts() {
   if (!chrome.commands?.getAll) {
     return;
@@ -1496,8 +1274,7 @@ async function logCommandShortcuts() {
     (command) =>
       command.name === PREVIOUS_TAB_COMMAND ||
       command.name === NEXT_TAB_IN_HISTORY_COMMAND ||
-      command.name?.startsWith(ASSIGN_NUMERIC_BOOKMARK_COMMAND_PREFIX) ||
-      command.name?.startsWith(JUMP_NUMERIC_BOOKMARK_COMMAND_PREFIX)
+      command.name?.startsWith(TAB_NUMBER_COMMAND_PREFIX)
   );
 
   if (trackedCommands.length === 0) {
@@ -1574,86 +1351,6 @@ async function duplicateTabFromSwitcher(tabId, context = {}) {
   }
 
   return duplicatedTab;
-}
-
-async function updateNumericBookmarkTabBinding(slot, bookmark, tab) {
-  if (slot === null || slot === undefined || !bookmark || !tab || typeof tab.id !== "number") {
-    return;
-  }
-
-  const stored = await chrome.storage.sync.get({ [NUMERIC_BOOKMARKS_KEY]: {} });
-  const numericBookmarks = stored[NUMERIC_BOOKMARKS_KEY] || {};
-  const currentBookmark = numericBookmarks[slot] || bookmark;
-  const tabUrl = typeof tab.url === "string" && tab.url ? tab.url : currentBookmark.url;
-
-  await chrome.storage.sync.set({
-    [NUMERIC_BOOKMARKS_KEY]: {
-      ...numericBookmarks,
-      [slot]: {
-        ...currentBookmark,
-        title: tab.title || currentBookmark.title || tabUrl || "Untitled tab",
-        url: tabUrl,
-        tabId: tab.id,
-        windowId: tab.windowId,
-        normalizedUrl: typeof tabUrl === "string" ? normalizeUrl(tabUrl) : currentBookmark.normalizedUrl,
-        lastOpenedAt: new Date().toISOString()
-      }
-    }
-  });
-}
-
-async function jumpToNumericBookmark(bookmark, context = {}, slot = null) {
-  const windowId = getSwitcherContextWindowId(context);
-  if (typeof windowId !== "number") {
-    throw new Error("Invalid window id");
-  }
-
-  if (!bookmark?.url || typeof bookmark.url !== "string") {
-    throw new Error("No numeric bookmark saved in this slot");
-  }
-
-  if (typeof bookmark.tabId === "number") {
-    try {
-      const boundTab = await chrome.tabs.get(bookmark.tabId);
-      if (boundTab.windowId === windowId && !isTabSwitcherUrl(boundTab.url)) {
-        await switchToTab(boundTab.id, context);
-        await updateNumericBookmarkTabBinding(slot, bookmark, boundTab);
-        return boundTab;
-      }
-    } catch {
-      // The previously bound tab was closed; fall back to URL matching below.
-    }
-  }
-
-  const normalizedUrl = typeof bookmark.normalizedUrl === "string" ? bookmark.normalizedUrl : normalizeUrl(bookmark.url);
-  const windowTabs = await chrome.tabs.query({ windowId });
-  const matchingTab = windowTabs.find((tab) => typeof tab.url === "string" && normalizeUrl(tab.url) === normalizedUrl);
-
-  if (typeof matchingTab?.id === "number") {
-    await switchToTab(matchingTab.id, context);
-    await updateNumericBookmarkTabBinding(slot, bookmark, matchingTab);
-    return matchingTab;
-  }
-
-  const activeTab = await getActiveTabInWindow(windowId);
-  const tab = await chrome.tabs.create({
-    windowId,
-    index: typeof activeTab?.index === "number" ? activeTab.index : 0,
-    url: bookmark.url,
-    active: true
-  });
-  markTabCreated(tab.id);
-
-  if (typeof activeTab?.groupId === "number" && activeTab.groupId >= 0 && typeof tab.id === "number") {
-    await chrome.tabs.group({ groupId: activeTab.groupId, tabIds: [tab.id] });
-  }
-
-  if (typeof tab.windowId === "number") {
-    await chrome.windows.update(tab.windowId, { focused: true });
-  }
-
-  await updateNumericBookmarkTabBinding(slot, bookmark, tab);
-  return tab;
 }
 
 async function switchToTab(tabId, context = {}) {
@@ -3665,19 +3362,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === JUMP_NUMERIC_BOOKMARK_MESSAGE) {
-    void jumpToNumericBookmark(message.bookmark, switcherContext, message.slot)
-      .then(() => {
-        sendResponse({ ok: true });
-      })
-      .catch((error) => {
-        console.error("Tabcoach numeric bookmark jump failed", error);
-        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
-      });
-
-    return true;
-  }
-
   if (message?.type === LOG_TAB_EVENT_MESSAGE) {
     void logTabEventFromSwitcher(message)
       .then(() => {
@@ -4065,33 +3749,9 @@ chrome.commands.onCommand.addListener((command, tab) => {
     return;
   }
 
-  const assignNumericBookmarkSlot = getNumericBookmarkCommandSlot(command, ASSIGN_NUMERIC_BOOKMARK_COMMAND_PREFIX);
-  if (assignNumericBookmarkSlot !== null) {
-    void (async () => {
-      if (await forwardNumericBookmarkCommandToPopup("assign", assignNumericBookmarkSlot, tab)) {
-        return;
-      }
-
-      await assignNumericBookmarkFromActiveTab(assignNumericBookmarkSlot, tab);
-    })().catch((error) => {
-      console.error("Tabcoach numeric bookmark assign failed", error);
-      void showNumericBookmarkCommandError(assignNumericBookmarkSlot, tab, error);
-    });
-    return;
-  }
-
-  const jumpNumericBookmarkSlot = getNumericBookmarkCommandSlot(command, JUMP_NUMERIC_BOOKMARK_COMMAND_PREFIX);
-  if (jumpNumericBookmarkSlot !== null) {
-    void (async () => {
-      if (await forwardNumericBookmarkCommandToPopup("jump", jumpNumericBookmarkSlot, tab)) {
-        return;
-      }
-
-      await jumpToNumericBookmarkSlot(jumpNumericBookmarkSlot, tab);
-    })().catch((error) => {
-      console.error("Tabcoach numeric bookmark jump failed", error);
-      void showNumericBookmarkCommandError(jumpNumericBookmarkSlot, tab, error);
-    });
+  if (command.startsWith(TAB_NUMBER_COMMAND_PREFIX)) {
+    const digit = command.slice(TAB_NUMBER_COMMAND_PREFIX.length);
+    if (/^[0-9]$/.test(digit)) queueWorkspace(() => switchByNumber(Number(digit), tab));
   }
 });
 

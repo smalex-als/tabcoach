@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { tsImport } from "tsx/esm/api";
 
-const { tabDropIndex, orderedProjects, moveProject, missingLinks, snapshot, nameOf } = await tsImport(
-  "../dashboard/model.ts",
-  import.meta.url,
-);
+const { noteLinks, tabDropIndex, orderedProjects, moveProject, missingLinks, snapshot, nameOf } =
+  await tsImport("../dashboard/model.ts", import.meta.url);
 const link = (url) => ({ title: "Page", url });
 
 test("restoring a session skips existing URLs, repeats and unsupported protocols", () => {
@@ -65,4 +63,17 @@ test("tab drop positions account for source removal and the group's window offse
   assert.equal(tabDropIndex(3, 4, false), 3);
   assert.equal(tabDropIndex(4, 3, true), 4);
   assert.equal(tabDropIndex(4, 4, true), 4);
+});
+
+test("notes list web links and email addresses once in reading order", () => {
+  const text =
+    "Проект (https://docs.test/spec?a=1&b=2).\nAlex <alex+dev@example.test>\nhttps://docs.test/spec?a=1&b=2";
+  assert.deepEqual(noteLinks(text), [
+    { href: "https://docs.test/spec?a=1&b=2", label: "https://docs.test/spec?a=1&b=2" },
+    { href: "mailto:alex+dev@example.test", label: "alex+dev@example.test" },
+  ]);
+});
+
+test("notes never link executable or local schemes", () => {
+  assert.deepEqual(noteLinks("javascript:alert(1) file:///tmp/test chrome://settings https://?"), []);
 });

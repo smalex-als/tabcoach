@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Notes } from "./Notes.tsx";
 import { SpaceMenu, type MenuTarget } from "./SpaceMenu.tsx";
 import { SidebarResize } from "./SidebarResize.tsx";
 import { createRoot } from "react-dom/client";
@@ -27,6 +28,8 @@ import {
 import {
   addTab,
   createProject,
+  backupKey,
+  notesKey,
   archiveSpace,
   restoreSpace,
   editSpace,
@@ -51,9 +54,11 @@ import { moveProject, canOpen, nameOf, snapshot, type Link, type Project } from 
 import { SpaceSwitcher, colors } from "./SpaceSwitcher.tsx";
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const views = ["Tabs", "Resources", "History"] as const;
-type View = (typeof views)[number];
+type View = (typeof views)[number] | "Notes";
 const empty: Data = {
   paired: false,
+  backups: new Map(),
+  saveError: undefined,
   active: "",
   projects: [],
   archived: [],
@@ -62,19 +67,37 @@ const empty: Data = {
   resources: [],
 };
 
-function Site({ link }: { link: Link & { favIconUrl?: string } }) {
+// Keep loaded icons for live tabs across space switches, even for no-store URLs.
+const tabIcons = new Map<number, HTMLImageElement>();
+
+function Site({ link, tabId }: { link: Link & { favIconUrl?: string }; tabId?: number }) {
+  const icon = useRef<HTMLSpanElement>(null);
+  const src = link.favIconUrl;
+  useLayoutEffect(() => {
+    if (tabId == null || !src || !icon.current) return;
+    let image = tabIcons.get(tabId);
+    if (!image || image.getAttribute("src") !== src) {
+      const next = new Image();
+      next.alt = "";
+      next.draggable = false;
+      next.hidden = true;
+      next.onload = () => {
+        next.hidden = false;
+      };
+      next.onerror = () => {
+        if (tabIcons.get(tabId) === next) tabIcons.delete(tabId);
+      };
+      next.src = src;
+      tabIcons.set(tabId, next);
+      image = next;
+    }
+    icon.current.append(image);
+    return () => image.remove();
+  }, [tabId, src]);
   return (
     <>
-      <span className="favicon">
+      <span className="favicon" ref={icon}>
         <Globe size={18} />
-        {link.favIconUrl && (
-          <img
-            draggable={false}
-            alt=""
-            src={link.favIconUrl}
-            onError={(e) => (e.currentTarget.hidden = true)}
-          />
-        )}
       </span>
       <span className="site">
         <b>{link.title || link.url}</b>
@@ -88,7 +111,7 @@ function Dashboard() {
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [data, setData] = useState(empty);
   const [name, select] = useState("");
-  const [view, setView] = useState<View>("Tabs");
+  const [selectedView, setView] = useState<View>("Tabs");
   const [query, search] = useState("");
   const [order, sort] = useState("Window order");
   const [error, report] = useState("");
@@ -110,7 +133,9 @@ function Dashboard() {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const version = useRef(0);
+  const actionPending = useRef(false);
   async function refresh() {
+    if (actionPending.current) return;
     const request = ++version.current;
     try {
       const current = await read();
@@ -145,7 +170,12 @@ function Dashboard() {
       chrome.bookmarks.onRemoved,
     ];
     const storage = (changes: Record<string, unknown>, area: string) => {
-      if (area === "local" && Object.keys(changes).some((k) => k.startsWith("workspace.window."))) update();
+      if (area === "session" && "space.saveError" in changes) update();
+      if (
+        area === "local" &&
+        Object.keys(changes).some((k) => k.startsWith("workspace.window.") || k.startsWith(backupKey("")))
+      )
+        update();
       if (area === "local" && Object.keys(changes).some((k) => k === orderKey || k.startsWith(key(""))))
         update();
     };
@@ -171,7 +201,10 @@ function Dashboard() {
     };
   }, []);
   async function run(action: () => Promise<unknown>) {
-    if (busy) return;
+    if (actionPending.current || busy) return;
+    // Ignore intermediate tab moves and invalidate reads started before the switch.
+    actionPending.current = true;
+    version.current++;
     setBusy(true);
     report("");
     try {
@@ -179,6 +212,7 @@ function Dashboard() {
     } catch (e) {
       report(e instanceof Error ? e.message : String(e));
     } finally {
+      actionPending.current = false;
       await refresh();
       setBusy(false);
     }
@@ -192,12 +226,18 @@ function Dashboard() {
     window.scrollTo(0, 0);
   }
   const { pages, projects, groups, resources, archived } = data;
+  useEffect(() => {
+    const live = new Set(pages.map((t) => t.id));
+    for (const id of tabIcons.keys()) {
+      if (!live.has(id)) tabIcons.delete(id);
+    }
+  }, [pages]);
   function removeSpace(p: Project) {
     if (
       !confirm(
         "Delete “" +
           p.name +
-          "” and its saved sessions" +
+          "” and its notes and saved sessions" +
           (p.archive ? " and archived links" : "") +
           "? Open tabs and bookmarks will stay in place.",
       )
@@ -205,7 +245,7 @@ function Dashboard() {
       return;
     void run(async () => {
       if (name === p.name) await switchWorkspace();
-      await chrome.storage.local.remove(key(p.name));
+      await chrome.storage.local.remove([key(p.name), backupKey(p.name), notesKey(p.name)]);
       if (name === p.name) navigate("");
     });
   }
@@ -225,9 +265,17 @@ function Dashboard() {
       report(String(e));
     }
   }
+  function tabCount(p: Project) {
+    const live = pages.filter((t) => t.name === p.name).length;
+    const backup = data.backups.get(p.name);
+    if (!live && backup && !backup.empty && backup.history[0])
+      return <small title="Tabs in latest autosave">↻ {backup.history[0].links.length}</small>;
+    return <small>{live}</small>;
+  }
   const dragged = pages.find((t) => t.id === dragId && !t.pinned);
   const canDrop = (target: Project) => !busy && dragged && dragged.name !== target.name;
   const project = projects.find((p) => p.name === name);
+  const view = !project && selectedView === "Notes" ? "Tabs" : selectedView;
   const available = groups.filter(
     (g) => g.name && ![...projects, ...archived].some((p) => p.name === g.name),
   );
@@ -248,9 +296,13 @@ function Dashboard() {
       (a, b) => (order === "Oldest first" ? 1 : -1) * ((a.lastAccessed || 0) - (b.lastAccessed || 0)),
     );
   const saved = resources.filter(inScope).filter(matches);
+  const history = (p: Project) => [
+    ...p.history.map((h) => ({ ...h, owner: p, automatic: false })),
+    ...(data.backups.get(p.name)?.history || []).map((h) => ({ ...h, owner: p, automatic: true })),
+  ];
   const sessions = projects
     .filter(inScope)
-    .flatMap((p) => p.history.map((h) => ({ ...h, owner: p })))
+    .flatMap(history)
     .filter((h) => h.links.some((l) => matches({ ...l, name: h.owner.name })))
     .sort((a, b) => b.when - a.when);
   const counts = { Tabs: visible.length, Resources: saved.length, History: sessions.length };
@@ -294,7 +346,7 @@ function Dashboard() {
                 <button
                   key={v}
                   className={!project && view === v ? "active" : ""}
-                  disabled={busy}
+                  aria-disabled={busy}
                   onClick={() =>
                     run(async () => {
                       await switchWorkspace();
@@ -305,7 +357,7 @@ function Dashboard() {
                   <Icon />
                   {v === "Tabs" ? "All tabs" : v}
                   <small>
-                    {[pages.length, resources.length, projects.reduce((n, p) => n + p.history.length, 0)][i]}
+                    {[pages.length, resources.length, projects.reduce((n, p) => n + history(p).length, 0)][i]}
                   </small>
                 </button>
               );
@@ -324,7 +376,7 @@ function Dashboard() {
                 title="Right-click for space options · Drag to reorder"
                 aria-haspopup="dialog"
                 onContextMenu={(e) => openMenu(e, p)}
-                draggable={!busy && projects.length > 1}
+                draggable={projects.length > 1}
                 data-dragging={dragProject === p.name}
                 data-insert={dragProject && dropName === p.name ? (after ? "after" : "before") : undefined}
                 data-drop={!dragProject && dropName === p.name}
@@ -336,6 +388,7 @@ function Dashboard() {
                   if (target) void reorder(p.name, target.name, down);
                 }}
                 onDragStart={(e) => {
+                  if (busy) return e.preventDefault();
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData("application/x-tabcoach-project", p.name);
                   setDragProject(p.name);
@@ -372,7 +425,7 @@ function Dashboard() {
                     void run(() => assign(dragged.id, p));
                 }}
                 className={name === p.name ? "active" : ""}
-                disabled={busy}
+                aria-disabled={busy}
                 onClick={() =>
                   run(async () => {
                     await switchWorkspace(p);
@@ -383,7 +436,7 @@ function Dashboard() {
                 <GripVertical className="workspace-grip" aria-hidden="true" />
                 <em style={{ background: colors[p.color] }} />
                 <span>{p.name}</span>
-                <small>{pages.filter((t) => t.name === p.name).length}</small>
+                {tabCount(p)}
               </button>
             ))}
             {!!available.length && (
@@ -407,7 +460,7 @@ function Dashboard() {
                 {archived.map((p) => (
                   <button
                     key={p.name}
-                    disabled={busy}
+                    aria-disabled={busy}
                     title={"Restore " + p.name}
                     onContextMenu={(e) => openMenu(e, p)}
                     onClick={() =>
@@ -509,7 +562,7 @@ function Dashboard() {
             </h1>
             {project && (
               <button
-                title="Remove space and session history"
+                title="Remove space, notes and session history"
                 disabled={busy}
                 onClick={() => removeSpace(project)}
               >
@@ -549,7 +602,13 @@ function Dashboard() {
                 <small>{counts[v]}</small>
               </button>
             ))}
+            {project && (
+              <button className={view === "Notes" ? "chosen" : ""} onClick={() => setView("Notes")}>
+                Notes
+              </button>
+            )}
           </div>
+          {data.saveError && <p role="alert">Autosave failed. {data.saveError}</p>}
           {error && (
             <p role="alert">
               {error}
@@ -558,17 +617,20 @@ function Dashboard() {
               </button>
             </p>
           )}
-          <div className="caption">
-            {view === "Tabs" ? "Open tabs" : view === "History" ? "Saved sessions" : "Tabcoach bookmarks"}
-            {view === "Tabs" && (
-              <select aria-label="Sort tabs" value={order} onChange={(e) => sort(e.target.value)}>
-                <option>Window order</option>
-                <option>Recently visited</option>
-                <option>Oldest first</option>
-              </select>
-            )}
-          </div>
-          {!counts[view] && (
+          {view === "Notes" && project && <Notes key={project.name} name={project.name} />}
+          {view !== "Notes" && (
+            <div className="caption">
+              {view === "Tabs" ? "Open tabs" : view === "History" ? "Saved sessions" : "Tabcoach bookmarks"}
+              {view === "Tabs" && (
+                <select aria-label="Sort tabs" value={order} onChange={(e) => sort(e.target.value)}>
+                  <option>Window order</option>
+                  <option>Recently visited</option>
+                  <option>Oldest first</option>
+                </select>
+              )}
+            </div>
+          )}
+          {view !== "Notes" && !counts[view] && (
             <div className="empty">
               <Layers size={32} />
               <strong>
@@ -597,7 +659,7 @@ function Dashboard() {
               const marked = resources.some((r) => r.url === t.url && r.name === t.name);
               const destinations = projects.filter((p) => p.name !== t.name);
               const canReorder = manualOrder && t.groupId >= 0 && !t.pinned;
-              const movable = !busy && !t.pinned && (destinations.length > 0 || canReorder);
+              const movable = !t.pinned && (destinations.length > 0 || canReorder);
               const acceptsTab =
                 canReorder &&
                 !busy &&
@@ -609,7 +671,7 @@ function Dashboard() {
                 <div
                   className="row"
                   key={t.id}
-                  draggable={movable}
+                  draggable={movable && !busy}
                   data-insert={dropTab === t.id ? (after ? "after" : "before") : undefined}
                   onDragOver={(e) => {
                     if (!acceptsTab) return;
@@ -649,7 +711,7 @@ function Dashboard() {
                       })
                     }
                   >
-                    <Site link={t} />
+                    <Site link={t} tabId={t.id} />
                   </button>
                   {!project && t.groupId !== -1 && <span className="tag">{t.name}</span>}
                   <time>{t.lastAccessed ? date.format(t.lastAccessed) : "—"}</time>
@@ -680,7 +742,7 @@ function Dashboard() {
                   )}
                   <button
                     title={marked ? "Remove bookmark" : "Bookmark"}
-                    disabled={busy}
+                    aria-disabled={busy}
                     onClick={() => run(() => bookmark(t))}
                   >
                     <Bookmark fill={marked ? "currentColor" : "none"} className={marked ? "marked" : ""} />
@@ -688,7 +750,8 @@ function Dashboard() {
                   <button
                     className="close-tab"
                     title="Close tab"
-                    disabled={busy || t.pinned}
+                    disabled={t.pinned}
+                    aria-disabled={busy || t.pinned}
                     onClick={() => run(() => chrome.tabs.remove(t.id))}
                   >
                     <X />
@@ -718,16 +781,17 @@ function Dashboard() {
             ))}
           {view === "History" &&
             sessions.map((h) => (
-              <details key={h.owner.name + h.when}>
+              <details key={h.owner.name + h.when + String(h.automatic)}>
                 <summary>
                   <Clock3 />
+                  <span className="tag">{h.automatic ? "Autosave" : "Saved"}</span>
                   {date.format(h.when)} · {h.links.length} tabs <span className="tag">{h.owner.name}</span>
                   <button
                     className="outline"
                     disabled={busy}
                     onClick={(e) => {
                       e.preventDefault();
-                      void run(() => openLinks(h.links, h.owner));
+                      void run(() => openLinks(h.links, h.owner, false));
                     }}
                   >
                     <RotateCcw />
@@ -735,7 +799,7 @@ function Dashboard() {
                   </button>
                 </summary>
                 {h.links.map((l, i) => (
-                  <button className="link" key={i} onClick={() => run(() => openLinks([l], h.owner))}>
+                  <button className="link" key={i} onClick={() => run(() => openLinks([l], h.owner, false))}>
                     <Site link={l} />
                     <ArrowUpRight />
                   </button>

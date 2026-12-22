@@ -45,3 +45,17 @@ export function tabDropIndex(source: number, target: number, after: boolean) {
   if (source === target) return source;
   return target + Number(after) - Number(source < target);
 }
+
+export function noteLinks(text: string) {
+  const links = new Map<string, string>();
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'\x60]+|\b[\w.+-]{1,64}@[\w.-]+\.[a-z]{2,}\b/gi)) {
+    let label = match[0].replace(/[.,;:!?»\]}]+$/, "");
+    if (label.endsWith(")") && !label.includes("(")) label = label.slice(0, -1);
+    if (canOpen(label)) {
+      if (URL.canParse(label)) links.set(label, label);
+    } else {
+      links.set("mailto:" + label, label);
+    }
+  }
+  return Array.from(links, ([href, label]) => ({ href, label }));
+}

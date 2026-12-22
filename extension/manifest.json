@@ -7,8 +7,6 @@
     "tabs",
     "tabGroups",
     "alarms",
-    "scripting",
-    "activeTab",
     "bookmarks",
     "clipboardWrite",
     "storage",
@@ -42,73 +40,43 @@
     "next-tab-in-history": {
       "description": "Switch forward in the tab activation history"
     },
-    "assign-numeric-bookmark-0": {
-      "description": "Assign numeric bookmark 0 to the active tab"
-    },
     "jump-numeric-bookmark-0": {
-      "description": "Jump to numeric bookmark 0"
-    },
-    "assign-numeric-bookmark-1": {
+      "description": "Toggle Dashboard and last active tab",
       "suggested_key": {
-        "default": "Ctrl+Shift+1",
-        "mac": "MacCtrl+Shift+1"
-      },
-      "description": "Assign numeric bookmark 1 to the active tab"
+        "default": "Ctrl+0",
+        "mac": "MacCtrl+0"
+      }
     },
     "jump-numeric-bookmark-1": {
       "suggested_key": {
         "default": "Ctrl+1",
         "mac": "MacCtrl+1"
       },
-      "description": "Jump to numeric bookmark 1"
-    },
-    "assign-numeric-bookmark-2": {
-      "description": "Assign numeric bookmark 2 to the active tab"
+      "description": "Switch to tab 1 in window order"
     },
     "jump-numeric-bookmark-2": {
-      "description": "Jump to numeric bookmark 2"
-    },
-    "assign-numeric-bookmark-3": {
-      "description": "Assign numeric bookmark 3 to the active tab"
+      "description": "Switch to tab 2 in window order"
     },
     "jump-numeric-bookmark-3": {
-      "description": "Jump to numeric bookmark 3"
-    },
-    "assign-numeric-bookmark-4": {
-      "description": "Assign numeric bookmark 4 to the active tab"
+      "description": "Switch to tab 3 in window order"
     },
     "jump-numeric-bookmark-4": {
-      "description": "Jump to numeric bookmark 4"
-    },
-    "assign-numeric-bookmark-5": {
-      "description": "Assign numeric bookmark 5 to the active tab"
+      "description": "Switch to tab 4 in window order"
     },
     "jump-numeric-bookmark-5": {
-      "description": "Jump to numeric bookmark 5"
-    },
-    "assign-numeric-bookmark-6": {
-      "description": "Assign numeric bookmark 6 to the active tab"
+      "description": "Switch to tab 5 in window order"
     },
     "jump-numeric-bookmark-6": {
-      "description": "Jump to numeric bookmark 6"
-    },
-    "assign-numeric-bookmark-7": {
-      "description": "Assign numeric bookmark 7 to the active tab"
+      "description": "Switch to tab 6 in window order"
     },
     "jump-numeric-bookmark-7": {
-      "description": "Jump to numeric bookmark 7"
-    },
-    "assign-numeric-bookmark-8": {
-      "description": "Assign numeric bookmark 8 to the active tab"
+      "description": "Switch to tab 7 in window order"
     },
     "jump-numeric-bookmark-8": {
-      "description": "Jump to numeric bookmark 8"
-    },
-    "assign-numeric-bookmark-9": {
-      "description": "Assign numeric bookmark 9 to the active tab"
+      "description": "Switch to tab 8 in window order"
     },
     "jump-numeric-bookmark-9": {
-      "description": "Jump to numeric bookmark 9"
+      "description": "Switch to tab 9 in window order"
     }
   },
   "action": {
