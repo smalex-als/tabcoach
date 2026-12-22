@@ -150,3 +150,16 @@ test("UI dispatches the appropriate sort and shows window order while preserving
     assert.equal(ui.selectedIndex, 2);
   }
 });
+
+test("shows the last visit before the URL only in recent sort mode", () => {
+  const lastVisitFormatter = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" });
+  const context = loadFunctions(switcher, ["formatTabDetails"], {
+    sortMode: "recent", lastVisitFormatter, formatUrl: () => "example.com"
+  });
+  const lastAccessed = Date.now();
+  assert.equal(context.formatTabDetails({ lastAccessed }), lastVisitFormatter.format(lastAccessed) + " · example.com");
+  assert.equal(context.formatTabDetails({ lastAccessed: 0 }), "example.com");
+  assert.equal(context.formatTabDetails({}), "example.com");
+  context.sortMode = "window";
+  assert.equal(context.formatTabDetails({ lastAccessed }), "example.com");
+});

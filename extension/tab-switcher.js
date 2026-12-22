@@ -76,6 +76,7 @@ const aiGroupButton = document.getElementById("aiGroupButton");
 const closeButton = document.getElementById("closeButton");
 const sortButtons = [...document.querySelectorAll(".sort-button")];
 const shell = document.querySelector(".shell");
+const lastVisitFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 document.body.classList.toggle("window-blurred", !document.hasFocus());
 
@@ -154,6 +155,15 @@ function formatUrl(rawUrl) {
   } catch {
     return rawUrl;
   }
+}
+
+function formatTabDetails(tab) {
+  const url = formatUrl(tab.url);
+  if (sortMode !== "recent" || !(tab.lastAccessed > 0)) {
+    return url;
+  }
+
+  return [lastVisitFormatter.format(tab.lastAccessed), url].filter(Boolean).join(" · ");
 }
 
 function formatTabTitle(tab) {
@@ -3087,7 +3097,7 @@ function renderTabs({ scrollBlock = "nearest", updateRowState = true } = {}) {
 
     const tabUrl = document.createElement("div");
     tabUrl.className = "tab-url";
-    tabUrl.textContent = formatUrl(tab.url);
+    tabUrl.textContent = formatTabDetails(tab);
 
     const smartGroupPrompt = tab.smartGroupPrompt ? createSmartGroupPromptRow(tab.smartGroupPrompt) : null;
 
