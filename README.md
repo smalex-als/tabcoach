@@ -37,6 +37,10 @@ Run `npm install` to build the dashboard automatically. After editing `dashboard
 after changing the switcher.
 
 Click the TabCoach toolbar icon to open or focus Dashboard in the current window. Command+E on macOS opens the space switcher. Type to filter spaces, use the arrow keys and press Enter to open the most recently visited tab in the selected space. Empty spaces open in Dashboard. Escape closes the picker, and the grid icon opens Dashboard directly.
+On macOS, **Control+E** and **Control+Shift+E** cycle through spaces in sidebar order on Dashboard and in both pickers. For regular pages, assign them to **Next space** and **Previous space** in `chrome://extensions/shortcuts`. Cycling skips archived spaces and wraps at both ends. From All tabs, the shortcuts open the first or last space respectively.
+
+**Control+1** through **Control+9** open spaces by sidebar position, skipping archives. Reordering spaces changes their numbers immediately. For regular pages, assign the **Switch to space … in sidebar order** commands in `chrome://extensions/shortcuts`. Dashboard and both pickers handle these keys directly.
+
 The old tab picker is available as **Quick View — switch tabs**. Assign it a separate shortcut in `chrome://extensions/shortcuts` if desired.
 Dashboard is pinned first in the window across spaces and All tabs. It runs without the local server.
 
@@ -113,8 +117,8 @@ The extension will:
 - use toolbar actions in the Quick View popup to create a group, move to a group, ungroup, or duplicate the currently selected tab
 - collapse, expand, and rename tab groups directly from the Quick View popup
 - show saved bookmarks for a tab group directly in the list when they are not currently open, then open a selected bookmark back into that group
-- **Ctrl+0** toggles between the pinned Dashboard and the most recently active tab in this window. **Ctrl+1** through **Ctrl+9** select tabs in Chrome order, skipping Dashboard. Empty positions do nothing. On macOS use Control, not Command.
-- Dashboard, the space picker and Quick View handle all ten digits directly. For regular pages, Chrome keeps existing jump shortcuts. Check **Toggle Dashboard and last active tab** and **Switch to tab 1–9 in window order** in `chrome://extensions/shortcuts`. New installs suggest Ctrl+0 and Ctrl+1 alongside the space picker and previous-tab commands. Assign the remaining digits manually. Old saved numeric bookmarks are ignored.
+- **Ctrl+0** toggles between the pinned Dashboard and the most recently active tab in this window. **Ctrl+1** through **Ctrl+9** select spaces in sidebar order. Empty positions do nothing. On macOS, Command+digits remain available for native Chrome tab navigation, including Dashboard.
+- Dashboard, the space picker and Quick View handle all ten digits directly. For regular pages, Chrome keeps existing jump shortcuts. Check **Toggle Dashboard and last active tab** and **Switch to space 1–9 in sidebar order** in `chrome://extensions/shortcuts`. New installs suggest Ctrl+0 and Ctrl+1 alongside the space picker and previous-tab commands. Assign the remaining digits manually. Old saved numeric bookmarks are ignored.
 - store bookmarks under `Tabcoach/<tab group name>` to keep saved tabs organized
 - show optional app bookmark buttons that open a configured URL in the currently selected tab group
 - show desktop app launcher buttons at the bottom of the Quick View popup when the local server is enabled; by default, the `iTerm`, `IntelliJ IDEA`, `Obsidian`, and `WebStorm` buttons ask the local server to run `open -a` for those apps

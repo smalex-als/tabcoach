@@ -301,7 +301,7 @@ test("picker activates the destination before parking the source, without flashi
   ]);
 });
 
-test("number shortcuts use current tab positions and Ctrl+0 returns to the most recent page", async () => {
+test("Ctrl+0 toggles Dashboard and the most recent page", async () => {
   const worker = loadWorker();
   const dash = { id: 1, index: 0, url: "chrome-extension://test/dashboard.html", active: true };
   const first = { id: 2, index: 1, url: "https://example.test/", lastAccessed: 5, pinned: true };
@@ -316,19 +316,13 @@ test("number shortcuts use current tab positions and Ctrl+0 returns to the most 
   worker.switchToTab = async (id) => actions.push(id);
   worker.openDashboard = async (id) => actions.push("dashboard" + id);
   const press = (n) => worker.switchByNumber(n, { windowId: 7 });
-  await press(1);
-  await press(2);
-  await press(9);
   await press(0);
   dash.active = false;
   await press(0);
-  recent.index = 1;
-  first.index = 2;
-  await press(1);
   win.tabs = [dash];
   dash.active = true;
   await press(0);
-  assert.deepEqual(actions, [2, 3, 3, "dashboard7", 3]);
+  assert.deepEqual(actions, [3, "dashboard7"]);
 });
 
 test("number shortcuts ignore private and parked windows", async () => {
@@ -341,4 +335,71 @@ test("number shortcuts ignore private and parked windows", async () => {
   win.incognito = false;
   win.tabs.push({ url: "chrome-extension://test/parked.html#7" });
   await worker.switchByNumber(0, { windowId: 8 });
+});
+
+test("cycling follows sidebar order, skips archives and wraps in either direction", () => {
+  const { adjacentSpace } = loadWorker();
+  const records = {
+    "dashboard.workspaceOrder": ["Beta", "Archived", "Alpha"],
+    "dashboard.project.Alpha": { name: "Alpha" },
+    "dashboard.project.Beta": { name: "Beta" },
+    "dashboard.project.Archived": { name: "Archived", archive: {} },
+    "dashboard.project.Delta": { name: "Delta" },
+    "dashboard.project.Charlie": { name: "Charlie" },
+  };
+  assert.equal(adjacentSpace(records, "Beta", 1), "Alpha");
+  assert.equal(adjacentSpace(records, "Alpha", -1), "Beta");
+  assert.equal(adjacentSpace(records, "Alpha", 1), "Charlie");
+  assert.equal(adjacentSpace(records, "Beta", -1), "Delta");
+  assert.equal(adjacentSpace(records, "Delta", 1), "Beta");
+  assert.equal(adjacentSpace(records, undefined, 1), "Beta");
+  assert.equal(adjacentSpace(records, undefined, -1), "Delta");
+  assert.equal(adjacentSpace({}, undefined, 1), undefined);
+  assert.equal(adjacentSpace({ "dashboard.project.Alpha": { name: "Alpha" } }, "Alpha", 1), undefined);
+});
+
+test("Ctrl+digits select live sidebar positions and ignore missing spaces", async () => {
+  const worker = loadWorker();
+  const records = {
+    "dashboard.workspaceOrder": ["Beta", "Archived", "Alpha"],
+    "dashboard.project.Alpha": { name: "Alpha" },
+    "dashboard.project.Beta": { name: "Beta" },
+    "dashboard.project.Archived": { name: "Archived", archive: {} },
+  };
+  const chosen = [];
+  worker.chrome.storage = { local: { get: async () => records } };
+  worker.shortcutWindow = async (tab) => ({ home: tab.windowId });
+  worker.chooseSpace = async (home, name) => chosen.push([home, name]);
+  const press = (digit) => worker.switchByNumber(digit, { windowId: 7 });
+  await press(1);
+  await press(2);
+  await press(3);
+  await press(10);
+  records["dashboard.workspaceOrder"].reverse();
+  await press(1);
+  assert.deepEqual(chosen, [
+    [7, "Beta"],
+    [7, "Alpha"],
+    [7, "Alpha"],
+  ]);
+});
+
+test("extension pages leave Command+digits and Ctrl+Shift+digits to the browser", () => {
+  const messages = [];
+  let keydown;
+  vm.runInNewContext(readFileSync(new URL("../extension/number-keys.js", import.meta.url), "utf8"), {
+    window: {
+      addEventListener: (_, handler) => {
+        keydown = handler;
+      },
+    },
+    chrome: { runtime: { sendMessage: (message) => messages.push(message) } },
+  });
+  const press = (keys) => keydown({ code: "Digit2", preventDefault() {}, stopPropagation() {}, ...keys });
+  press({ metaKey: true });
+  press({ ctrlKey: true, shiftKey: true });
+  press({ ctrlKey: true });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].type, "tabcoach:number");
+  assert.equal(messages[0].digit, 2);
 });

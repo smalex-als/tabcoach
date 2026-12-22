@@ -385,10 +385,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
-// Resolve the live tab strip after queued space switches, regardless of the
-// Dashboard sort order or the URL once assigned to this shortcut.
-async function switchByNumber(digit, tab) {
-  if (!Number.isInteger(digit) || digit < 0 || digit > 9) return;
+async function shortcutWindow(tab) {
   const source = tab ?? (await getFocusedActiveTab());
   if (!source || source.incognito) return;
   const url = source.pendingUrl || source.url || "";
@@ -399,16 +396,62 @@ async function switchByNumber(digit, tab) {
   const tabs = win.tabs;
   const address = (t) => t.pendingUrl || t.url || "";
   if (tabs.some((t) => address(t).startsWith(chrome.runtime.getURL("parked.html#")))) return;
+  return { source, popup, home, tabs };
+}
+
+// Match the sidebar: custom positions first, then alphabetical order.
+function sidebarSpaceNames(records) {
+  const order = records["dashboard.workspaceOrder"] ?? [];
+  const rank = new Map(order.map((name, i) => [name, i]));
+  return Object.entries(records)
+    .filter(([key, project]) => key.startsWith("dashboard.project.") && !project.archive)
+    .map(([, project]) => project.name)
+    .sort((a, b) => (rank.get(a) ?? order.length) - (rank.get(b) ?? order.length) || a.localeCompare(b));
+}
+
+function adjacentSpace(records, active, step) {
+  const names = sidebarSpaceNames(records);
+  if (!names.length) return;
+  const index = names.indexOf(active);
+  if (index < 0) return step === 1 ? names[0] : names.at(-1);
+  if (names.length > 1) return names[(index + step + names.length) % names.length];
+}
+
+async function cycleSpace(step, tab) {
+  if (step !== 1 && step !== -1) return;
+  return switchSpaceFromShortcut(tab, (records, active) => adjacentSpace(records, active, step));
+}
+
+async function switchSpaceFromShortcut(tab, resolveName) {
+  const context = await shortcutWindow(tab);
+  if (!context) return;
+  const { source, popup, home } = context;
+  const records = await chrome.storage.local.get(null);
+  const name = resolveName(records, records[workspaceKey(home)]?.name);
+  if (!name) return;
+  await chooseSpace(home, name);
+  if (popup) {
+    await chrome.windows.update(home, { focused: true });
+    if (!(await getSettings()).switcherOpenLeft) await chrome.tabs.remove(source.id);
+  }
+}
+
+async function switchByNumber(digit, tab) {
+  if (!Number.isInteger(digit) || digit < 0 || digit > 9) return;
+  if (digit > 0) {
+    return switchSpaceFromShortcut(tab, (records) => sidebarSpaceNames(records)[digit - 1]);
+  }
+  const context = await shortcutWindow(tab);
+  if (!context) return;
+  const { source, popup, home, tabs } = context;
+  const address = (t) => t.pendingUrl || t.url || "";
   const dashboard = tabs.find((t) => address(t) === dashboardUrl && t.active);
-  if (digit === 0 && !dashboard) {
+  if (!dashboard) {
     await openDashboard(home);
     if (popup) await chrome.windows.update(home, { focused: true });
   } else {
     const pages = tabs.filter((t) => address(t) !== dashboardUrl && !isTabSwitcherUrl(address(t)));
-    const target =
-      digit === 0
-        ? pages.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0]
-        : pages.sort((a, b) => a.index - b.index)[digit - 1];
+    const target = pages.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
     if (!target) return;
     await switchToTab(target.id, { windowId: home, source: "chrome-extension:tab-number" });
   }
@@ -416,12 +459,15 @@ async function switchByNumber(digit, tab) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender) => {
-  if (message?.type !== "tabcoach:number" || !sender.tab) return;
+  if (!["tabcoach:number", "tabcoach:cycle-space"].includes(message?.type) || !sender.tab) return;
   if (
     sender.url !== dashboardUrl &&
     !isTabSwitcherUrl(sender.url) &&
     !sender.url?.startsWith(spacePickerUrl + "?")
   )
     return;
-  queueWorkspace(() => switchByNumber(message.digit, sender.tab));
+  queueWorkspace(() => {
+    if (message.type === "tabcoach:cycle-space") return cycleSpace(message.step, sender.tab);
+    return switchByNumber(message.digit, sender.tab);
+  });
 });

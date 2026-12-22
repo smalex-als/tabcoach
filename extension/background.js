@@ -81,7 +81,7 @@ const SMART_GROUP_MODES = new Set(["off", "ask", "auto"]);
 const BOOKMARK_FOLDER_TITLE = "Tabcoach";
 const APP_BOOKMARK_FOLDER_TITLE = "App Bookmarks";
 // Keep existing Chrome command IDs so custom Control shortcuts survive updates.
-const TAB_NUMBER_COMMAND_PREFIX = "jump-numeric-bookmark-";
+const NUMBER_COMMAND_PREFIX = "jump-numeric-bookmark-";
 const PREVIOUS_TAB_COMMAND = "previous-tab";
 const NEXT_TAB_IN_HISTORY_COMMAND = "next-tab-in-history";
 const TAB_ACTIVATION_HISTORY_KEY = "tabActivationHistory";
@@ -1274,7 +1274,7 @@ async function logCommandShortcuts() {
     (command) =>
       command.name === PREVIOUS_TAB_COMMAND ||
       command.name === NEXT_TAB_IN_HISTORY_COMMAND ||
-      command.name?.startsWith(TAB_NUMBER_COMMAND_PREFIX)
+      command.name?.startsWith(NUMBER_COMMAND_PREFIX)
   );
 
   if (trackedCommands.length === 0) {
@@ -3722,6 +3722,11 @@ chrome.commands.onCommand.addListener((command, tab) => {
     return;
   }
 
+  if (command === "next-space" || command === "previous-space") {
+    queueWorkspace(() => cycleSpace(command === "next-space" ? 1 : -1, tab));
+    return;
+  }
+
   if (command === "show-quick-view") {
     void (async () => {
       if (await focusTabSwitcherPopup(tab)) {
@@ -3749,8 +3754,8 @@ chrome.commands.onCommand.addListener((command, tab) => {
     return;
   }
 
-  if (command.startsWith(TAB_NUMBER_COMMAND_PREFIX)) {
-    const digit = command.slice(TAB_NUMBER_COMMAND_PREFIX.length);
+  if (command.startsWith(NUMBER_COMMAND_PREFIX)) {
+    const digit = command.slice(NUMBER_COMMAND_PREFIX.length);
     if (/^[0-9]$/.test(digit)) queueWorkspace(() => switchByNumber(Number(digit), tab));
   }
 });

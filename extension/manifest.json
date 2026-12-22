@@ -27,6 +27,12 @@
       },
       "description": "Switch spaces"
     },
+    "next-space": {
+      "description": "Next space"
+    },
+    "previous-space": {
+      "description": "Previous space"
+    },
     "show-quick-view": {
       "description": "Quick View — switch tabs"
     },
@@ -52,31 +58,31 @@
         "default": "Ctrl+1",
         "mac": "MacCtrl+1"
       },
-      "description": "Switch to tab 1 in window order"
+      "description": "Switch to space 1 in sidebar order"
     },
     "jump-numeric-bookmark-2": {
-      "description": "Switch to tab 2 in window order"
+      "description": "Switch to space 2 in sidebar order"
     },
     "jump-numeric-bookmark-3": {
-      "description": "Switch to tab 3 in window order"
+      "description": "Switch to space 3 in sidebar order"
     },
     "jump-numeric-bookmark-4": {
-      "description": "Switch to tab 4 in window order"
+      "description": "Switch to space 4 in sidebar order"
     },
     "jump-numeric-bookmark-5": {
-      "description": "Switch to tab 5 in window order"
+      "description": "Switch to space 5 in sidebar order"
     },
     "jump-numeric-bookmark-6": {
-      "description": "Switch to tab 6 in window order"
+      "description": "Switch to space 6 in sidebar order"
     },
     "jump-numeric-bookmark-7": {
-      "description": "Switch to tab 7 in window order"
+      "description": "Switch to space 7 in sidebar order"
     },
     "jump-numeric-bookmark-8": {
-      "description": "Switch to tab 8 in window order"
+      "description": "Switch to space 8 in sidebar order"
     },
     "jump-numeric-bookmark-9": {
-      "description": "Switch to tab 9 in window order"
+      "description": "Switch to space 9 in sidebar order"
     }
   },
   "action": {
