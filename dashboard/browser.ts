@@ -11,6 +11,8 @@ import {
 
 type Backup = { history: Snapshot[]; empty?: boolean; windowId: number };
 export const orderKey = "dashboard.workspaceOrder";
+export const agentsKey = (name: string) => "space.agents." + name;
+export const tasksKey = (name: string) => "space.tasks." + name;
 export const notesKey = (name: string) => "space.notes." + name;
 export const backupKey = (name: string) => "space.autosave." + name;
 const prefix = "dashboard.project.";
@@ -155,6 +157,12 @@ export async function read() {
   return {
     pages,
     projects,
+    agentSpaces: new Map(
+      projects.flatMap(({ name }) => {
+        const id = records[agentsKey(name)];
+        return typeof id === "string" ? [[name, id] as const] : [];
+      }),
+    ),
     archived: storedProjects(records, true),
     backups,
     saveError,
@@ -266,6 +274,8 @@ export async function editSpace(name: string, title: string, color: string) {
   const folder = folders.find((f) => f.title === name);
   const changes: Record<string, unknown> = { [key(title)]: { ...project, name: title, color } };
   if (state?.name === name) changes[stateKey] = { ...state, name: title, color };
+  if (renamed && records[agentsKey(name)]) changes[agentsKey(title)] = records[agentsKey(name)];
+  if (renamed && records[tasksKey(name)]) changes[tasksKey(title)] = records[tasksKey(name)];
   if (renamed && records[notesKey(name)]) changes[notesKey(title)] = records[notesKey(name)];
   if (renamed && records[backupKey(name)]) changes[backupKey(title)] = records[backupKey(name)];
   if (renamed && Array.isArray(records[orderKey]))
@@ -279,7 +289,14 @@ export async function editSpace(name: string, title: string, color: string) {
     if (folder) await chrome.bookmarks.update(folder.id, { title: name });
     throw error;
   }
-  if (renamed) await chrome.storage.local.remove([key(name), backupKey(name), notesKey(name)]);
+  if (renamed)
+    await chrome.storage.local.remove([
+      key(name),
+      backupKey(name),
+      notesKey(name),
+      tasksKey(name),
+      agentsKey(name),
+    ]);
 }
 
 export async function archiveSpace(name: string) {

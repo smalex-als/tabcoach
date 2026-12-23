@@ -1,3 +1,4 @@
+import { agentAction, agentRequestAllowed } from "./agents.js";
 import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
@@ -413,6 +414,7 @@ function sendJson(response: ServerResponse, statusCode: number, body: unknown): 
 }
 
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  request.setEncoding("utf8");
   let rawBody = "";
 
   for await (const chunk of request) {
@@ -1332,6 +1334,20 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
         label: app.label
       }))
     });
+    return;
+  }
+
+  if (request.method === "POST" && request.url === "/api/agents") {
+    if (!agentRequestAllowed(request)) {
+      sendJson(response, 403, { ok: false, error: "Use the local TabCoach Dashboard." });
+      return;
+    }
+    try {
+      const result = await agentAction(await readJsonBody(request));
+      sendJson(response, 200, { ok: true, ...result });
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error instanceof Error ? error.message : "Codex failed." });
+    }
     return;
   }
 

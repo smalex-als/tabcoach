@@ -5,6 +5,7 @@
   "description": "Keyboard-driven Chrome tab switching with optional local Tabcoach server sync.",
   "permissions": [
     "tabs",
+    "scripting",
     "tabGroups",
     "alarms",
     "bookmarks",
@@ -12,6 +13,7 @@
     "storage",
     "notifications"
   ],
+  "optional_host_permissions": ["https://*.atlassian.net/*"],
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true

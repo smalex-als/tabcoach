@@ -215,3 +215,47 @@ statsButton.addEventListener("click", () => {
 fields.localServerEnabled.addEventListener("change", updateServerFieldState);
 
 void loadSettings();
+
+async function loadJiraSites() {
+  const container = document.getElementById("jiraSites");
+  const [tabs, permissions] = await Promise.all([
+    chrome.tabs.query({ url: "https://*.atlassian.net/*" }),
+    chrome.permissions.getAll()
+  ]);
+  const granted = (permissions.origins ?? []).filter(origin => /^https:\/\/[\w.-]+\.atlassian\.net\/\*$/.test(origin));
+  const sites = new Set(granted);
+  for (const tab of tabs) {
+    if (tab.incognito || !tab.url) continue;
+    const url = new URL(tab.url);
+    if (url.protocol === "https:" && url.hostname.endsWith(".atlassian.net")) sites.add(url.origin + "/*");
+  }
+  container.replaceChildren();
+  if (!sites.size) container.textContent = "Open a Jira tab to manage access for that site.";
+  for (const site of [...sites].sort()) {
+    const label = document.createElement("label");
+    label.className = "toggle";
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = granted.includes(site);
+    toggle.addEventListener("change", async () => {
+      toggle.disabled = true;
+      const permission = { origins: [site] };
+      try {
+        const changed = toggle.checked
+          ? await chrome.permissions.request(permission)
+          : await chrome.permissions.remove(permission);
+        if (!changed) toggle.checked = !toggle.checked;
+      } catch (error) {
+        toggle.checked = !toggle.checked;
+        showStatus(error.message, "error");
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    label.append(toggle, new URL(site).hostname);
+    container.append(label);
+  }
+}
+
+window.addEventListener("focus", loadJiraSites);
+void loadJiraSites();

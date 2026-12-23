@@ -84,9 +84,10 @@ export function SpaceMenu({
         )}
         {mode === "rename" && (
           <form
+            autoComplete="off"
             onSubmit={(e) => {
               e.preventDefault();
-              const title = nameOf(String(new FormData(e.currentTarget).get("title")));
+              const title = nameOf(String(new FormData(e.currentTarget).get("spaceName")));
               if (!title) return;
               close();
               if (title !== project.name) edit(title, project.color);
@@ -94,7 +95,8 @@ export function SpaceMenu({
           >
             <input
               aria-label="Space name"
-              name="title"
+              name="spaceName"
+              autoComplete="off"
               required
               maxLength={100}
               defaultValue={project.name}

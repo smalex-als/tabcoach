@@ -354,6 +354,7 @@ summary:hover {
 .row .link:hover {
   background: transparent;
 }
+.row .remove-bookmark:enabled:hover,
 .row .close-tab:enabled:hover {
   background: rgba(248, 113, 113, 0.16);
   color: #fecaca;
@@ -615,20 +616,118 @@ aside button[data-insert="after"] {
   outline: 2px solid white;
 }
 
-.notes .caption span {
-  margin-left: auto;
+.notes {
+  max-width: 920px;
+  margin: 30px auto;
+}
+.note-section {
+  margin-bottom: 28px;
+}
+.note-heading, .note-entry, .note-undo {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.note-heading {
+  padding: 0 10px 9px 18px;
+  color: var(--label);
+}
+.note-heading h2 {
+  font-size: 17px;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.note-heading button, .note-entry button, .add-note {
+  color: var(--muted);
+}
+.note-list {
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 16px;
+}
+.note-entry {
+  padding: 15px 0 15px 4px;
+  border-bottom: 1px solid var(--line);
+  align-items: flex-start;
+  gap: 4px;
+}
+.note-entry > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.note-created {
+  display: block;
+  margin-bottom: 20px;
+}
+.note-entry time, .note-entry .set-note-date {
+  display: block;
+  width: fit-content;
+  margin: 4px 0 0;
+  padding: 0;
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: normal;
+}
+.note-entry time::first-letter {
+  text-transform: uppercase;
+}
+.note-entry .note-body:first-child {
+  margin-top: 0;
+  color: var(--ink);
+}
+.note-entry strong {
+  font-weight: 600;
+}
+.note-body {
+  white-space: pre-wrap;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.6;
+}
+.note-body a {
+  display: inline;
+  padding: 0;
+  color: var(--ink);
+  white-space: normal;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.note-entry button[title="Delete note"]:hover {
+  color: #fca5a5;
+}
+.add-note {
+  margin: 10px 0;
+  gap: 5px;
+}
+.add-section {
+  width: 100%;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  padding: 18px;
+  justify-content: center;
+}
+.note-undo {
+  background: var(--soft);
+  padding: 5px 12px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  justify-content: space-between;
+}
+.notes dialog {
+  width: min(580px, 95%);
+}
+.notes dialog input {
+  margin-top: 12px;
 }
 .notes textarea {
   display: block;
   width: 100%;
-  height: clamp(200px, 36vh, 480px);
+  height: clamp(160px, 30vh, 400px);
+  margin: 12px 0 20px;
   min-height: 140px;
   resize: vertical;
-  padding: 16px 18px;
+  padding: 12px;
   font: inherit;
   line-height: 1.7;
   color: var(--text);
@@ -642,8 +741,218 @@ aside button[data-insert="after"] {
 .notes textarea::placeholder {
   color: var(--muted);
 }
-.notes a {
-  color: var(--ink);
-  white-space: normal;
+.agents form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.agents label,
+.agents form > input {
+  flex: 1 1 175px;
+}
+.agents label,
+.agents form > input,
+.agents form > select {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.agents label {
+  flex-grow: 2;
+  color: var(--muted);
+}
+.agents input {
+  min-width: 0;
+  color: var(--text);
+}
+.agents p:not([role]) {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 10px 0 24px;
+}
+.agents .row {
+  gap: 8px;
+}
+.agents b {
+  color: var(--text);
+}
+
+.agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.agent-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agent-status[data-status="working"], .agent-status[data-status="done"] {
+  color: #6ee7b7;
+}
+.agent-status[data-status="idle"], .agent-status[data-status="starting"] {
+  color: #93c5fd;
+}
+.agent-status[data-status="blocked"], .agent-status[data-status="offline"] {
+  color: #fcd34d;
+}
+@media (max-width: 980px) {
+  .agents time { display: none; }
+}
+.agents .rename-task {
+  flex: 1;
+}
+aside section .agent-status {
+  display: flex;
+  margin-top: 3px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+aside section .agent-status[data-status="idle"] {
+  color: var(--muted);
+}
+
+.tasks {
+  container-type: inline-size;
+}
+.tasks select {
+  max-width: 175px;
+  padding: 5px 8px;
+  text-overflow: ellipsis;
+  color: var(--label);
+}
+.task-row select {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.task-row select:hover, .task-row select:focus {
+  background: var(--control);
+  border-color: var(--border);
+}
+.task-row {
+  gap: 10px;
+  padding: 11px 0;
+}
+.task-row input[type="checkbox"] {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  accent-color: #818cf8;
+  margin: 0;
+  cursor: pointer;
+}
+.task-copy {
+  min-width: 0;
+  flex: 1;
   overflow-wrap: anywhere;
+}
+.task-title {
+  padding: 3px 4px;
+  color: var(--text);
+  white-space: normal;
+  text-align: left;
+}
+.task-row[data-done="true"] .task-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.task-copy .note-body, .task-copy small {
+  margin-left: 4px;
+  font-size: 13px;
+}
+.task-drop[data-insert] {
+  box-shadow: inset 0 2px var(--ink);
+}
+.tasks dialog form > div {
+  margin-top: 16px;
+}
+.task-completed {
+  margin-top: 22px;
+  color: var(--muted);
+}
+.task-completed summary {
+  display: list-item;
+  padding: 12px;
+  cursor: pointer;
+}
+@container (max-width: 550px) {
+  .task-row, .tasks .note-heading {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .tasks .note-heading h2 {
+    flex-basis: 70%;
+  }
+  .task-copy {
+    flex-basis: calc(100% - 58px);
+  }
+  .task-row select {
+    margin-left: auto;
+  }
+}
+.task-run {
+  padding: 5px 10px;
+  color: var(--ink);
+}
+.task-row .agent-status[data-status="review"] {
+  color: #6ee7b7;
+}
+.task-row .agent-status[data-status="unknown"] {
+  color: #fcd34d;
+}
+.task-row .agent-status {
+  min-width: max-content;
+}
+@container (max-width: 720px) {
+  .task-row:has(.task-run, .agent-status) {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .task-row:has(.task-run, .agent-status) .task-copy {
+    flex-basis: calc(100% - 58px);
+  }
+  .task-row:has(.task-run, .agent-status) select {
+    margin-left: auto;
+    max-width: 38%;
+  }
+}
+.workflow-button {
+  margin: 0 0 12px auto;
+}
+.tasks .workflow {
+  width: min(440px, 95%);
+}
+.workflow select {
+  max-width: 100%;
+  width: 100%;
+  margin-top: 12px;
+}
+.workflow ol {
+  padding: 12px 12px 12px 34px;
+  background: var(--surface);
+  border-radius: 8px;
+  line-height: 2.2;
+}
+.workflow small {
+  line-height: 30px;
+  float: right;
+  color: var(--ink);
+}
+.workflow p:not([role]) {
+  color: var(--muted);
+  font-size: 13px;
+}
+.tasks .workflow input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: #818cf8;
 }

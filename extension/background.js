@@ -3776,3 +3776,26 @@ void getSettings()
   .catch(() => {
     console.info(`Tabcoach background loaded (build ${BACKGROUND_BUILD})`);
   });
+
+async function requestAgent(request) {
+  const settings = await getSettings();
+  if (!settings.localServerEnabled) throw new Error("Enable the local server in TabCoach settings.");
+  const url = new URL(settings.serverBaseUrl);
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || !["http:", "https:"].includes(url.protocol)) {
+    throw new Error("Agents requires a local server on this computer.");
+  }
+  const response = await fetchLocalServer("agents", "/api/agents", {
+    method: "POST",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request)
+  }, settings).catch(() => { throw new Error("Start the local TabCoach server and try again."); });
+  if (response.status === 404) throw new Error("Update and restart the local TabCoach server to use Agents.");
+  return response.json();
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "tabcoach:agent" || sender.url !== dashboardUrl || !sender.tab || sender.tab.incognito) return;
+  requestAgent(message.request).then(respond, (error) => respond({ ok: false, error: error.message }));
+  return true;
+});

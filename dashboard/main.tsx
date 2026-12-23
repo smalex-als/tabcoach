@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Agents, useAgentStatuses, AgentBadge } from "./Agents.tsx";
+import { Tasks, useBoard } from "./Tasks.tsx";
+import { taskCount } from "./taskModel.ts";
 import { Notes } from "./Notes.tsx";
 import { SpaceMenu, type MenuTarget } from "./SpaceMenu.tsx";
 import { SidebarResize } from "./SidebarResize.tsx";
@@ -30,6 +33,8 @@ import {
   createProject,
   backupKey,
   notesKey,
+  tasksKey,
+  agentsKey,
   archiveSpace,
   restoreSpace,
   editSpace,
@@ -54,10 +59,11 @@ import { moveProject, canOpen, nameOf, snapshot, type Link, type Project } from 
 import { SpaceSwitcher, colors } from "./SpaceSwitcher.tsx";
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const views = ["Tabs", "Resources", "History"] as const;
-type View = (typeof views)[number] | "Notes";
+type View = (typeof views)[number] | "Notes" | "Tasks" | "Agents";
 const empty: Data = {
   paired: false,
   backups: new Map(),
+  agentSpaces: new Map(),
   saveError: undefined,
   active: "",
   projects: [],
@@ -128,6 +134,7 @@ function Dashboard() {
     setDropName("");
   }
   const [sidebar, toggle] = useState(innerWidth > 760);
+  const statuses = useAgentStatuses(sidebar ? [...data.agentSpaces.values()].sort().join(" ") : "");
   const finder = useRef<HTMLDialogElement>(null);
   const [windows, setWindows] = useState<Awaited<ReturnType<typeof otherWindows>>>([]);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -176,7 +183,12 @@ function Dashboard() {
         Object.keys(changes).some((k) => k.startsWith("workspace.window.") || k.startsWith(backupKey("")))
       )
         update();
-      if (area === "local" && Object.keys(changes).some((k) => k === orderKey || k.startsWith(key(""))))
+      if (
+        area === "local" &&
+        Object.keys(changes).some(
+          (k) => k === orderKey || k.startsWith(key("")) || k.startsWith(agentsKey("")),
+        )
+      )
         update();
     };
     function shortcut(e: KeyboardEvent) {
@@ -237,7 +249,7 @@ function Dashboard() {
       !confirm(
         "Delete “" +
           p.name +
-          "” and its notes and saved sessions" +
+          "” and its notes, tasks, agent links and saved sessions" +
           (p.archive ? " and archived links" : "") +
           "? Open tabs and bookmarks will stay in place.",
       )
@@ -245,7 +257,13 @@ function Dashboard() {
       return;
     void run(async () => {
       if (name === p.name) await switchWorkspace();
-      await chrome.storage.local.remove([key(p.name), backupKey(p.name), notesKey(p.name)]);
+      await chrome.storage.local.remove([
+        key(p.name),
+        backupKey(p.name),
+        notesKey(p.name),
+        tasksKey(p.name),
+        agentsKey(p.name),
+      ]);
       if (name === p.name) navigate("");
     });
   }
@@ -275,7 +293,11 @@ function Dashboard() {
   const dragged = pages.find((t) => t.id === dragId && !t.pinned);
   const canDrop = (target: Project) => !busy && dragged && dragged.name !== target.name;
   const project = projects.find((p) => p.name === name);
-  const view = !project && selectedView === "Notes" ? "Tabs" : selectedView;
+  const board = useBoard(project?.name);
+  const view =
+    !project && (selectedView === "Tasks" || selectedView === "Notes" || selectedView === "Agents")
+      ? "Tabs"
+      : selectedView;
   const available = groups.filter(
     (g) => g.name && ![...projects, ...archived].some((p) => p.name === g.name),
   );
@@ -435,7 +457,10 @@ function Dashboard() {
               >
                 <GripVertical className="workspace-grip" aria-hidden="true" />
                 <em style={{ background: colors[p.color] }} />
-                <span>{p.name}</span>
+                <span>
+                  {p.name}
+                  <AgentBadge statuses={statuses[data.agentSpaces.get(p.name) ?? ""]} />
+                </span>
                 {tabCount(p)}
               </button>
             ))}
@@ -502,7 +527,13 @@ function Dashboard() {
             <input
               type="search"
               ref={input}
-              placeholder="Search by title, URL or group"
+              placeholder={
+                view === "Tasks"
+                  ? "Search tasks"
+                  : view === "Notes"
+                    ? "Search notes"
+                    : "Search by title, URL or group"
+              }
               value={query}
               onChange={(e) => search(e.target.value)}
             />
@@ -602,11 +633,13 @@ function Dashboard() {
                 <small>{counts[v]}</small>
               </button>
             ))}
-            {project && (
-              <button className={view === "Notes" ? "chosen" : ""} onClick={() => setView("Notes")}>
-                Notes
-              </button>
-            )}
+            {project &&
+              (["Notes", "Tasks", "Agents"] as const).map((v) => (
+                <button key={v} className={view === v ? "chosen" : ""} onClick={() => setView(v)}>
+                  {v}
+                  {v === "Tasks" && board.value && <small>{taskCount(board.value)}</small>}
+                </button>
+              ))}
           </div>
           {data.saveError && <p role="alert">Autosave failed. {data.saveError}</p>}
           {error && (
@@ -617,8 +650,27 @@ function Dashboard() {
               </button>
             </p>
           )}
-          {view === "Notes" && project && <Notes key={project.name} name={project.name} />}
-          {view !== "Notes" && (
+          {view === "Notes" && project && <Notes key={project.name} name={project.name} query={query} />}
+          {view === "Tasks" && project && (
+            <Tasks
+              key={project.name}
+              name={project.name}
+              board={board}
+              tabs={scoped}
+              resources={resources.filter(inScope)}
+              space={data.agentSpaces.get(project.name)}
+              query={query}
+            />
+          )}
+          {view === "Agents" && project && (
+            <Agents
+              key={project.name}
+              name={project.name}
+              tabs={scoped}
+              resources={resources.filter(inScope)}
+            />
+          )}
+          {view !== "Tasks" && view !== "Notes" && view !== "Agents" && (
             <div className="caption">
               {view === "Tabs" ? "Open tabs" : view === "History" ? "Saved sessions" : "Tabcoach bookmarks"}
               {view === "Tabs" && (
@@ -630,7 +682,7 @@ function Dashboard() {
               )}
             </div>
           )}
-          {view !== "Notes" && !counts[view] && (
+          {view !== "Tasks" && view !== "Notes" && view !== "Agents" && !counts[view] && (
             <div className="empty">
               <Layers size={32} />
               <strong>
@@ -777,6 +829,18 @@ function Dashboard() {
                   <ArrowUpRight />
                 </button>
                 <span className="tag">{r.name}</span>
+                <button
+                  className="remove-bookmark"
+                  title="Remove bookmark"
+                  aria-label={`Remove bookmark “${r.title || r.url}” from ${r.name}`}
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm(`Remove “${r.title || r.url}” from Chrome bookmarks in Tabcoach/${r.name}?`))
+                      void run(() => chrome.bookmarks.remove(r.id));
+                  }}
+                >
+                  <Trash2 />
+                </button>
               </div>
             ))}
           {view === "History" &&
@@ -828,15 +892,23 @@ function Dashboard() {
       )}
       <dialog ref={dialog}>
         <form
+          autoComplete="off"
           method="dialog"
           onSubmit={(e) => {
-            const title = new FormData(e.currentTarget).get("name") as string;
+            const title = new FormData(e.currentTarget).get("spaceName") as string;
             create(title, groups.find((g) => g.name === nameOf(title))?.color || "purple");
             e.currentTarget.reset();
           }}
         >
           <h2>New space</h2>
-          <input name="name" required autoFocus maxLength={100} placeholder="Space name" />
+          <input
+            name="spaceName"
+            autoComplete="off"
+            required
+            autoFocus
+            maxLength={100}
+            placeholder="Space name"
+          />
           <p>Use a Chrome group’s name to include its tabs and save a first session.</p>
           <div>
             <button type="button" onClick={() => dialog.current?.close()}>
