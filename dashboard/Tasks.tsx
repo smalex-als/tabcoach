@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { Play, RotateCcw, ListChecks, GripVertical, Plus, Trash2, Pencil, Undo2 } from "lucide-react";
+import { Play, RotateCcw, GripVertical, Plus, Trash2, Undo2 } from "lucide-react";
 import { runTask, useRunStates } from "./taskRuns.ts";
 import type { Link } from "./model.ts";
 import { listAssignees, request } from "./Agents.tsx";
 import { key, tasksKey, type Page } from "./browser.ts";
 import { Workflow } from "./Workflow.tsx";
 import { NoteBody } from "./Notes.tsx";
-import { assignment, newAgentProfile, moveTask, readBoard, type Board, type Task, type TaskSection } from "./taskModel.ts";
+import { newTask, newAgentProfile, moveTask, readBoard, type Board, type Task } from "./taskModel.ts";
 
 type Loaded = { field: string; value?: Board; error?: string };
 export function useBoard(name?: string) {
@@ -47,11 +47,8 @@ export function useBoard(name?: string) {
 }
 
 type Person = { id: string; title: string; profile?: string };
-type Editor = { revision: string; section?: TaskSection; task?: Task };
-type Destination = { section: string; target?: string; after: boolean };
-function newTask(): Task {
-  return { id: crypto.randomUUID(), title: "", description: "", done: false, assignee: null };
-}
+type Editor = { revision: string; task: Task };
+type Destination = { target?: string; after: boolean };
 const dragType = "application/x-tabcoach-task";
 
 export function Tasks({
@@ -74,7 +71,7 @@ export function Tasks({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editor, setEditor] = useState<Editor>();
-  const [undo, setUndo] = useState<{ sections: TaskSection[]; revision: string; message: string }>();
+  const [undo, setUndo] = useState<{ tasks: Task[]; revision: string; message: string }>();
   const [drag, setDrag] = useState("");
   const [drop, setDrop] = useState<Destination>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -83,8 +80,8 @@ export function Tasks({
   const [starting, setStarting] = useState("");
   const [refresh, reload] = useState(0);
   const runIds =
-    value?.sections
-      .flatMap((s) => s.tasks.flatMap((t) => (t.run && !t.done ? [t.run.id] : [])))
+    value?.tasks
+      .flatMap((t) => (t.run && !t.done ? [t.run.id] : []))
       .sort()
       .join(" ") ?? "";
   const states = useRunStates(space, runIds, refresh);
@@ -92,13 +89,13 @@ export function Tasks({
     const state = t.run && states[t.run.id];
     return starting === t.id || state === "working" || state === "blocked";
   }
-  async function launch(s: TaskSection, t: Task, retry = false) {
+  async function launch(t: Task, retry = false) {
     if (!value || starting || busy) return;
     setStarting(t.id);
     setError("");
     setUndo(undefined);
     try {
-      await runTask(name, value.revision, s, t, tabs, resources, retry);
+      await runTask(name, value.revision, t, tabs, resources, retry);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -115,9 +112,9 @@ export function Tasks({
       setError(String(e));
     }
   }
-  function controls(s: TaskSection, t: Task) {
+  function controls(t: Task) {
     if (t.done) return null;
-    const selected = assignment(s, t).value;
+    const selected = t.assignee;
     const state = t.run && states[t.run.id];
     if (starting === t.id)
       return (
@@ -150,7 +147,7 @@ export function Tasks({
               disabled={busy || !!starting}
               onClick={() => {
                 if (confirm("Send this task again? Check Herdr first to avoid duplicate work."))
-                  void launch(s, t);
+                  void launch(t);
               }}
             >
               <RotateCcw size={16} />
@@ -165,7 +162,7 @@ export function Tasks({
         className="outline task-run"
         disabled={busy || !!starting}
         aria-label={"Run " + t.title}
-        onClick={() => void launch(s, t, state === "missing")}
+        onClick={() => void launch(t, state === "missing")}
       >
         <Play size={14} />
         {state === "missing" ? "Retry" : "Run"}
@@ -202,16 +199,15 @@ export function Tasks({
   }, [editor]);
 
   if (!value) return <p role={board.error ? "alert" : "status"}>{board.error || "Loading tasks…"}</p>;
-  const { sections, revision } = value;
+  const { tasks, revision } = value;
   const filter = query.toLowerCase().trim();
-  const matches = (s: TaskSection, t: Task) =>
-    [s.title, t.title, t.description].join(" ").toLowerCase().includes(filter);
-  const visible = sections.filter((s) => !filter || s.tasks.some((t) => matches(s, t)));
-  const completed = sections.flatMap((s) =>
-    s.tasks.filter((t) => t.done && matches(s, t)).map((t) => ({ s, t })),
+  const visible = tasks.filter((t) =>
+    [t.source, t.title, t.description].join(" ").toLowerCase().includes(filter),
   );
+  const pending = visible.filter((t) => !t.done);
+  const completed = visible.filter((t) => t.done);
 
-  async function save(next: TaskSection[], message: string, expected = revision) {
+  async function save(next: Task[], message: string, expected = revision) {
     if (busy) return false;
     setBusy(true);
     setError("");
@@ -221,9 +217,9 @@ export function Tasks({
         if (!data[key(name)]) throw new Error("This space has been renamed or deleted.");
         if (readBoard(data[field]).revision !== expected)
           throw new Error("Tasks changed in another window. Reopen the editor and try again.");
-        const updated = readBoard({ revision: crypto.randomUUID(), sections: next });
+        const updated = readBoard({ revision: crypto.randomUUID(), tasks: next });
         await chrome.storage.local.set({ [field]: updated });
-        setUndo(message ? { sections, revision: updated.revision, message } : undefined);
+        setUndo(message ? { tasks, revision: updated.revision, message } : undefined);
       });
       setEditor(undefined);
       return true;
@@ -234,58 +230,38 @@ export function Tasks({
       setBusy(false);
     }
   }
-  function replace(s: TaskSection) {
-    return sections.map((item) => (item.id === s.id ? s : item));
+  function change(task: Task) {
+    return tasks.map((item) => item.id === task.id ? task : item);
   }
-  function change(s: TaskSection, t: Task) {
-    return replace({ ...s, tasks: s.tasks.map((item) => (item.id === t.id ? t : item)) });
+  function assign(task: Task, id: string) {
+    if (task.assignee === id) return task;
+    return { ...task, assignee: id, agentSeed: newAgentProfile(id) ? crypto.randomUUID() : undefined };
   }
-  function assignee(s: TaskSection, t?: Task) {
-    const selected = t ? (t.assignee ?? "") : s.assignee;
-    const effective = t ? assignment(s, t).value : s.assignee;
+  function assignee(t: Task, inDialog = false) {
+    const selected = t.assignee;
     const options = [
       { id: "me", title: "Me" },
       { id: "new", title: "New codex" },
       { id: "new:codex2", title: "New codex2" },
+      { id: "new:claude", title: "New claude" },
       ...agents.map(({ id, title, profile }) => ({ id, title: profile ? title + " · " + profile : title })),
     ];
-    if (!options.some((a) => a.id === effective))
-      options.push({ id: effective, title: offline ? "Agent offline" : "Agent unavailable" });
-    const label = options.find((a) => a.id === effective)!.title;
+    if (!options.some((a) => a.id === selected))
+      options.push({ id: selected, title: offline ? "Agent offline" : "Agent unavailable" });
+    const label = options.find((a) => a.id === selected)!.title;
     return (
       <select
-        aria-label={"Assign " + (t?.title ?? s.title)}
-        disabled={
-          busy ||
-          !!starting ||
-          (t ? active(t) : s.tasks.some((item) => item.assignee === null && active(item)))
-        }
-        value={selected}
-        title={
-          selected === ""
-            ? "From section · " + label
-            : newAgentProfile(effective)
-              ? t
-                ? "New agent for this task"
-                : "Shared new agent for this section"
-              : label
-        }
+        aria-label={inDialog ? "Assignee" : "Assign " + t.title}
+        name={inDialog ? "assignee" : undefined}
+        disabled={busy || !!starting || active(t)}
+        {...(inDialog ? { defaultValue: selected } : { value: selected })}
+        title={inDialog ? undefined : label}
         onChange={(e) => {
+          if (inDialog) return;
           const id = e.target.value;
-          const agentSeed = newAgentProfile(id) ? crypto.randomUUID() : undefined;
-          void save(
-            t
-              ? change(s, { ...t, assignee: id || null, agentSeed })
-              : replace({ ...s, assignee: id, agentSeed }),
-            newAgentProfile(id) ? "New agent will be created on Run." : "Assignment changed",
-          );
+          void save(change(assign(t, id)), newAgentProfile(id) ? "New agent will be created on Run." : "Assignment changed");
         }}
       >
-        {t && (
-          <option value="">
-            Section · {newAgentProfile(s.assignee) ?? options.find((a) => a.id === s.assignee)?.title ?? "Unavailable"}
-          </option>
-        )}
         {options.map((a) => (
           <option key={a.id} value={a.id}>
             {a.title}
@@ -298,15 +274,15 @@ export function Tasks({
     setDrag("");
     setDrop(undefined);
   }
-  function destination(s: TaskSection, t?: Task) {
-    const active = drop?.section === s.id && drop.target === t?.id;
+  function destination(t?: Task) {
+    const active = drop && drop.target === t?.id;
     return {
       "data-insert": active ? (drop.after ? "after" : "before") : undefined,
       onDragOver: (e: DragEvent<HTMLElement>) => {
         if (!drag || drag === t?.id) return;
         e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
-        setDrop({ section: s.id, target: t?.id, after: !!t && e.clientY >= rect.top + rect.height / 2 });
+        setDrop({ target: t?.id, after: !!t && e.clientY >= rect.top + rect.height / 2 });
       },
       onDragLeave: (e: DragEvent<HTMLElement>) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(undefined);
@@ -314,13 +290,13 @@ export function Tasks({
       onDrop: (e: DragEvent<HTMLElement>) => {
         e.preventDefault();
         if (!drag || !active || e.dataTransfer.getData(dragType) !== drag) return;
-        const next = moveTask(sections, drag, s.id, t?.id, drop.after);
+        const next = moveTask(tasks, drag, t?.id, drop.after);
         clearDrag();
-        if (next !== sections) void save(next, "Task moved");
+        if (next !== tasks) void save(next, "Task moved");
       },
     };
   }
-  function row(s: TaskSection, t: Task) {
+  function row(t: Task) {
     return (
       <div
         key={t.id}
@@ -334,7 +310,7 @@ export function Tasks({
           e.dataTransfer.effectAllowed = "move";
         }}
         onDragEnd={clearDrag}
-        {...(!t.done ? destination(s, t) : {})}
+        {...(!t.done ? destination(t) : {})}
       >
         {!t.done && !filter && <GripVertical className="grip" size={16} />}
         <input
@@ -343,7 +319,7 @@ export function Tasks({
           checked={t.done}
           disabled={busy || active(t)}
           onChange={() =>
-            void save(change(s, { ...t, done: !t.done }), t.done ? "Task restored" : "Task completed")
+            void save(change({ ...t, done: !t.done }), t.done ? "Task restored" : "Task completed")
           }
         />
         <div className="task-copy">
@@ -351,15 +327,15 @@ export function Tasks({
             className="task-title"
             title="Edit task"
             aria-disabled={active(t)}
-            onClick={() => !active(t) && setEditor({ revision, section: s, task: t })}
+            onClick={() => !active(t) && setEditor({ revision, task: t })}
           >
             {t.title}
           </button>
-          {t.done && <small>{s.title}</small>}
+          {t.source && !t.description.startsWith(t.source) && <small>{t.source}</small>}
           {t.description && <NoteBody body={t.description} />}
         </div>
-        {assignee(s, t)}
-        {controls(s, t)}
+        {assignee(t)}
+        {controls(t)}
         <button
           title="Delete task"
           aria-label={"Delete " + t.title}
@@ -367,7 +343,7 @@ export function Tasks({
           disabled={busy || active(t)}
           onClick={() => {
             if (confirm("Delete “" + t.title + "”?"))
-              void save(replace({ ...s, tasks: s.tasks.filter((item) => item.id !== t.id) }), "Task deleted");
+              void save(tasks.filter((item) => item.id !== t.id), "Task deleted");
           }}
         >
           <Trash2 size={16} />
@@ -386,9 +362,8 @@ export function Tasks({
       {!filter && (
         <Workflow
           tabs={tabs}
-          sections={sections}
           disabled={busy || !!starting}
-          apply={(section) => save([section, ...sections], "Workflow added")}
+          apply={(steps) => save([...steps, ...tasks], "Workflow added")}
         />
       )}
       {error && !editor && <p role="alert">{error}</p>}
@@ -396,63 +371,28 @@ export function Tasks({
       {undo && revision === undo.revision && (
         <div className="note-undo">
           {undo.message}
-          <button disabled={busy} onClick={() => void save(undo.sections, "", undo.revision)}>
+          <button disabled={busy} onClick={() => void save(undo.tasks, "", undo.revision)}>
             <Undo2 />
             Undo
           </button>
         </div>
       )}
       {!visible.length && filter && <p>No matching tasks.</p>}
-      {visible.map((s) => (
-        <div className="note-section" key={s.id}>
-          <div className="note-heading">
-            <ListChecks />
-            <h2>{s.title}</h2>
-            {assignee(s)}
-            <button
-              title="Rename section"
-              aria-label={"Rename section " + s.title}
-              onClick={() => setEditor({ revision, section: s })}
-            >
-              <Pencil size={16} />
-            </button>
-            <button
-              title="Delete section"
-              aria-label={"Delete section " + s.title}
-              disabled={busy || s.tasks.some(active)}
-              onClick={() => {
-                if (confirm("Delete “" + s.title + "” and all its tasks, including completed ones?"))
-                  void save(
-                    sections.filter((item) => item.id !== s.id),
-                    "Section deleted",
-                  );
-              }}
-            >
-              <Trash2 size={16} />
-            </button>
-          </div>
-          <div className="note-list">
-            {s.tasks.filter((t) => !t.done && matches(s, t)).map((t) => row(s, t))}
-            {!filter && (
-              <div className="task-drop" {...destination(s)}>
-                <button
-                  className="add-note"
-                  aria-label={"Add task to " + s.title}
-                  disabled={busy}
-                  onClick={() => setEditor({ revision, section: s, task: newTask() })}
-                >
-                  <Plus /> Add task
-                </button>
-              </div>
-            )}
-          </div>
+      {(!filter || pending.length > 0) && (
+        <div className="note-list">
+          {pending.map(row)}
+          {!filter && (
+            <div className="task-drop" {...destination()}>
+              <button
+                className="add-note"
+                disabled={busy}
+                onClick={() => setEditor({ revision, task: newTask() })}
+              >
+                <Plus /> Add task
+              </button>
+            </div>
+          )}
         </div>
-      ))}
-      {!filter && (
-        <button className="add-section" onClick={() => setEditor({ revision })}>
-          <Plus />
-          Add section
-        </button>
       )}
       {completed.length > 0 && (
         <details
@@ -461,7 +401,7 @@ export function Tasks({
           open={filter ? true : undefined}
         >
           <summary>Completed ({completed.length})</summary>
-          <div className="note-list">{completed.map(({ s, t }) => row(s, t))}</div>
+          <div className="note-list">{completed.map(row)}</div>
         </details>
       )}
       {editor && (
@@ -482,63 +422,44 @@ export function Tasks({
               e.preventDefault();
               const data = new FormData(e.currentTarget);
               const title = String(data.get("title")).trim();
-              const { section, task } = editor;
+              const { task } = editor;
               if (!title) {
-                setError("Enter a name.");
+                setError("Enter a task title.");
                 return;
               }
-              if (section && task) {
-                const updated = { ...task, title, description: String(data.get("description")) };
-                void save(
-                  task.title
-                    ? change(section, updated)
-                    : replace({ ...section, tasks: [...section.tasks, updated] }),
-                  task.title ? "Task updated" : "Task added",
-                  editor.revision,
-                );
-              } else {
-                if (
-                  sections.some((s) => s.id !== section?.id && s.title.toLowerCase() === title.toLowerCase())
-                ) {
-                  setError("Choose a different section name.");
-                  return;
-                }
-                void save(
-                  section
-                    ? replace({ ...section, title })
-                    : [...sections, { id: crypto.randomUUID(), title, assignee: "me", tasks: [] }],
-                  section ? "Section renamed" : "Section added",
-                  editor.revision,
-                );
-              }
+              const selected = data.get("assignee");
+              const updated = {
+                ...assign(task, typeof selected === "string" ? selected : task.assignee),
+                title,
+                description: String(data.get("description")),
+              };
+              void save(
+                task.title ? change(updated) : [...tasks, updated],
+                task.title ? "Task updated" : "Task added",
+                editor.revision,
+              );
             }}
           >
-            <h2 id="task-heading">
-              {editor.task
-                ? editor.task.title
-                  ? "Edit task"
-                  : "New task"
-                : editor.section
-                  ? "Rename section"
-                  : "New section"}
-            </h2>
+            <h2 id="task-heading">{editor.task.title ? "Edit task" : "New task"}</h2>
             <input
               autoFocus
               name="title"
-              defaultValue={editor.task?.title ?? editor.section?.title}
-              aria-label={editor.task ? "Task title" : "Section name"}
-              placeholder={editor.task ? "Task title" : "Section name"}
-              maxLength={editor.task ? 240 : 100}
+              defaultValue={editor.task.title}
+              aria-label="Task title"
+              placeholder="Task title"
+              maxLength={240}
               required
             />
-            {editor.task && (
-              <textarea
-                name="description"
-                aria-label="Description and links"
-                placeholder="Description and links…"
-                defaultValue={editor.task.description}
-              />
-            )}
+            <label className="task-assignee">
+              Assignee
+              {assignee(editor.task, true)}
+            </label>
+            <textarea
+              name="description"
+              aria-label="Description and links"
+              placeholder="Description and links…"
+              defaultValue={editor.task.description}
+            />
             {error && <p role="alert">{error}</p>}
             <div>
               <button type="button" onClick={cancel}>

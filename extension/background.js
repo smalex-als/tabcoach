@@ -1,4 +1,4 @@
-importScripts("workspace.js", "autosave.js");
+importScripts("workspace.js", "autosave.js", "agent-tabs.js");
 registerSpaceAutosave();
 
 const DEFAULT_SETTINGS = {
@@ -3246,6 +3246,9 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === agentTabAlarm) {
+    void pollAgentTabs().catch((error) => console.warn("Agent tabs", error));
+  }
   if (alarm.name === SYNC_ALARM) {
     void pushSnapshot("alarm");
   }
@@ -3796,6 +3799,13 @@ async function requestAgent(request) {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type !== "tabcoach:agent" || sender.url !== dashboardUrl || !sender.tab || sender.tab.incognito) return;
-  requestAgent(message.request).then(respond, (error) => respond({ ok: false, error: error.message }));
+  const started = Date.now();
+  requestAgent(message.request).then(async (result) => {
+    if (result.ok && ["open", "run"].includes(message.request.action)) {
+      await queueWorkspace(() => watchAgentTabs(message.request, sender.tab.windowId, started))
+        .catch(() => {}); // Never report an accepted task as failed because tab monitoring failed.
+    }
+    respond(result);
+  }, (error) => respond({ ok: false, error: error.message }));
   return true;
 });

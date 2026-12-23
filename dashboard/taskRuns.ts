@@ -3,7 +3,7 @@ import { request, spaceId, type RunState } from "./Agents.tsx";
 import { key, tasksKey, type Page } from "./browser.ts";
 import { collectContext } from "./context.ts";
 import type { Link } from "./model.ts";
-import { assignment, newAgentProfile, readBoard, type Task, type TaskSection } from "./taskModel.ts";
+import { bindAgent, newAgentProfile, readBoard, type Task } from "./taskModel.ts";
 
 export function useRunStates(space: string | undefined, runIds: string, refresh: number) {
   const [states, setStates] = useState<Record<string, RunState | "missing">>({});
@@ -39,14 +39,12 @@ export function useRunStates(space: string | undefined, runIds: string, refresh:
 export async function runTask(
   name: string,
   revision: string,
-  section: TaskSection,
   task: Task,
   tabs: Page[],
   resources: Link[],
   retry: boolean,
 ) {
-  const selected = assignment(section, task);
-  if (task.done || selected.value === "me") throw new Error("Choose an agent for an open task.");
+  if (task.done || task.assignee === "me") throw new Error("Choose an agent for an open task.");
   const space = await spaceId(name);
   const field = tasksKey(name);
   const context = await collectContext(name, tabs, resources);
@@ -59,30 +57,25 @@ export async function runTask(
       return board;
     }
     await current();
-    let id = selected.value;
+    let id = task.assignee;
     const profile = newAgentProfile(id);
     if (profile) {
-      const owner = selected.owner === section.id ? section : task;
       const { sessions } = await request(space, { action: "list" });
       const latest = sessions.sort((a, b) => b.created - a.created)[0];
       const result = await request(space, {
         action: "create",
         profile,
         spaceName: name,
-        title: owner.title.slice(0, 160),
+        title: (task.source ?? task.title).slice(0, 160),
         directory: latest?.directory ?? "",
-        requestId: owner.agentSeed ?? (owner.id === "default" ? revision : owner.id),
+        requestId: task.agentSeed ?? task.id,
         context,
       });
       id = result.session.id;
     }
     const board = await current();
-    const target = board.sections.find((s) => s.id === section.id)!;
-    const item = target.tasks.find((t) => t.id === task.id)!;
-    if (profile) {
-      if (selected.owner === section.id) target.assignee = id;
-      else item.assignee = id;
-    }
+    const item = board.tasks.find((t) => t.id === task.id)!;
+    if (profile) bindAgent(board.tasks, item, id);
     // Persist before submission so a lost response or a Dashboard reload cannot cause a second prompt.
     item.run = retry && task.run?.sessionId === id ? task.run : { id: crypto.randomUUID(), sessionId: id };
     await chrome.storage.local.set({ [field]: { ...board, revision: crypto.randomUUID() } });

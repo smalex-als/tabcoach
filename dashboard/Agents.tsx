@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
-import { Folder, Plus, Terminal, Pencil, Trash2, GripVertical, Check, X } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Copy, ExternalLink, Eye, RefreshCw, Plus, Terminal, Pencil, Trash2, GripVertical, Check, X } from "lucide-react";
 import { collectContext, jiraTicket } from "./context.ts";
 import { agentActivity, moveProject, type Link } from "./model.ts";
 import { agentsKey, key, type Page } from "./browser.ts";
@@ -14,9 +16,9 @@ const labels = {
   stopped: "Stopped",
   offline: "Herdr offline",
 };
-type CodexProfile = "codex" | "codex2";
+type AgentProfile = "codex" | "codex2" | "claude";
 type Session = {
-  profile?: CodexProfile;
+  profile?: AgentProfile;
   status?: keyof typeof labels;
   id: string;
   directory: string;
@@ -29,9 +31,11 @@ type Edit =
   | { action: "rename"; id: string; title: string }
   | { action: "remove"; id: string }
   | { action: "reorder"; order: string[] };
+type Reply = { when: number; text: string; urls: string[] };
 type Action =
   | Edit
   | { action: "list" }
+  | { action: "preview"; id: string }
   | {
       action: "run";
       id: string;
@@ -44,7 +48,7 @@ type Action =
   | { action: "runs"; runIds: string[] }
   | {
       action: "create";
-      profile: CodexProfile;
+      profile: AgentProfile;
       requestId: string;
       directory: string;
       title: string;
@@ -57,8 +61,8 @@ export async function request(space: string, action: Action) {
   const result = await chrome.runtime.sendMessage({ type: "tabcoach:agent", request: { space, ...action } });
   if (!result?.ok) throw new Error(result?.error || "Could not reach the TabCoach server.");
   if (action.action === "create" && result.session?.profile !== action.profile)
-    throw new Error("Codex profile not confirmed. Update and restart the TabCoach server before launching.");
-  return result as { sessions: Session[]; session: Session; states: Record<string, RunState> };
+    throw new Error("Agent profile not confirmed. Update and restart the TabCoach server before launching.");
+  return result as { sessions: Session[]; session: Session; states: Record<string, RunState>; reply: Reply | null };
 }
 
 export async function listAssignees(space: string) {
@@ -78,14 +82,122 @@ export async function spaceId(name: string) {
   });
 }
 
+const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
+  return (
+    <div className="reply-markdown" tabIndex={0}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) =>
+            href && /^https?:\/\//i.test(href) ? (
+              <a href={href} target="_blank" rel="noreferrer">{children}</a>
+            ) : <>{children}</>,
+          img: ({ alt }) => <span>{alt || "Image"}</span>,
+          table: ({ children }) => <div className="reply-table"><table>{children}</table></div>,
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  );
+});
+
+function ReplyPreview({ space, session, close }: { space: string; session: Session; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [reply, setReply] = useState<Reply | null>();
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refresh, reload] = useState(0);
+  const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = window.setTimeout(() => setCopyStatus(""), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus]);
+  async function copyReply() {
+    if (!reply) return;
+    try {
+      await navigator.clipboard.writeText(reply.text);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Copy failed");
+    }
+  }
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setCopyStatus("");
+    request(space, { action: "preview", id: session.id })
+      .then((result) => {
+        if (active) setReply(result.reply);
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [space, session.id, refresh]);
+
+  return (
+    <dialog className="reply-preview" ref={dialog} aria-labelledby="reply-heading" onClose={close}>
+      <div className="heading">
+        <h2 id="reply-heading">Last reply</h2>
+        <span role="status">{copyStatus}</span>
+        <button
+          title="Copy Markdown"
+          aria-label="Copy Markdown"
+          disabled={loading || !reply}
+          onClick={() => void copyReply()}
+        >
+          {copyStatus === "Copied" ? <Check size={16} /> : <Copy size={16} />}
+        </button>
+        <button
+          title="Refresh reply"
+          aria-label="Refresh reply"
+          disabled={loading}
+          onClick={() => reload((n) => n + 1)}
+        >
+          <RefreshCw size={16} />
+        </button>
+        <button title="Close" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <X />
+        </button>
+      </div>
+      <p>{session.title}{session.profile && " · " + session.profile}{reply && " · " + new Date(reply.when).toLocaleString()}</p>
+      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status">Reading local history…</p>}
+      {!loading && !error && !reply && <p>No final reply found in recent local history.</p>}
+      {reply && (
+        <>
+          <ReplyMarkdown text={reply.text} />
+          {reply.urls.length ? (
+            <details>
+              <summary>Links recognized by TabCoach ({reply.urls.length})</summary>
+              {reply.urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">{url}</a>)}
+            </details>
+          ) : <small>No links marked for opening.</small>}
+        </>
+      )}
+    </dialog>
+  );
+}
+
 export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; resources: Link[] }) {
   const tickets = tabs.map((t) => jiraTicket(t.url)).filter((t) => !!t);
   const ticketCount = new Set(tickets.map((t) => t.url)).size;
-  const [profile, setProfile] = useState<CodexProfile>("codex");
+  const [profile, setProfile] = useState<AgentProfile>("codex");
+  const [preview, setPreview] = useState<Session>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [space, setSpace] = useState("");
   const [directory, setDirectory] = useState("");
-  const [title, setTitle] = useState("");
+  const [draft, setDraft] = useState<{ directory: string; profile: AgentProfile; title: string }>();
+  const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("list");
   const [createId, setCreateId] = useState("");
@@ -94,6 +206,18 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
   const [drag, setDrag] = useState("");
   const [drop, setDrop] = useState<{ id: string; after: boolean }>();
   const [retry, reload] = useState(0);
+  const creating = !!draft;
+  useEffect(() => {
+    if (creating) dialog.current?.showModal();
+  }, [creating]);
+  function cancel() {
+    if (busy || !draft) return;
+    const dirty = draft.title || draft.directory !== directory || draft.profile !== profile;
+    if (dirty && !confirm("Discard unsaved changes?")) return;
+    setDraft(undefined);
+    setCreateId("");
+    setError("");
+  }
   useEffect(() => {
     let active = true;
     async function load() {
@@ -181,6 +305,8 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
       const context = await collectContext(name, tabs, resources);
 
       if (!session) {
+        if (!draft) return;
+        const { directory, title, profile } = draft;
         const requestId = createId || crypto.randomUUID();
         setCreateId(requestId);
         const result = await request(space, {
@@ -195,7 +321,8 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
         session = result.session;
         setCreateId("");
         setSessions((previous) => [result.session, ...previous.filter((s) => s.id !== result.session.id)]);
-        setTitle("");
+        setDraft(undefined);
+        setProfile(profile);
         setDirectory(session.directory);
       }
       setBusy(session.id);
@@ -208,7 +335,7 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
     } catch (e) {
       setFailed(session);
       setError(
-        (session ? "Task saved. Could not open “" + session.title + "”. " : "") +
+        (session ? "Agent saved. Could not open “" + session.title + "”. " : "") +
           (e instanceof Error ? e.message : String(e)),
       );
     } finally {
@@ -217,8 +344,24 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
   }
   return (
     <div className="agents">
-      <div className="caption">Codex tasks · Herdr</div>
-      {error && (
+      {preview && <ReplyPreview space={space} session={preview} close={() => setPreview(undefined)} />}
+      <div className="caption">
+        Agents · Herdr
+        {space && (
+          <button
+            className="primary"
+            disabled={!!busy || !!editing}
+            onClick={() => {
+              setError("");
+              setFailed(undefined);
+              setDraft({ directory, profile, title: "" });
+            }}
+          >
+            <Plus /> New agent
+          </button>
+        )}
+      </div>
+      {error && !draft && (
         <p role="alert">
           {error}
           {failed && (
@@ -229,69 +372,77 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
           {!space && <button onClick={() => reload((n) => n + 1)}>Retry</button>}
         </p>
       )}
-      {busy === "list" && <p>Loading tasks…</p>}
+      {busy === "list" && <p>Loading agents…</p>}
       {space && (
         <>
-          <form
-            autoComplete="off"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void launch();
-            }}
-          >
-            <label>
-              <Folder size={16} />
-              <input
-                autoComplete="off"
-                aria-label="Project folder"
-                placeholder="Project folder (default: ~/TabCoach/…)"
-                value={directory}
-                disabled={!!busy}
-                onChange={(e) => {
-                  setCreateId("");
-                  setDirectory(e.target.value);
-                }}
-              />
-            </label>
-            <input
-              autoComplete="off"
-              aria-label="Task name"
-              placeholder="Task name (optional)"
-              maxLength={120}
-              value={title}
-              disabled={!!busy}
-              onChange={(e) => {
-                setCreateId("");
-                setTitle(e.target.value);
-              }}
-            />
-            <select
-              aria-label="Codex profile"
-              value={profile}
-              disabled={!!busy}
-              onChange={(e) => {
-                setCreateId("");
-                setProfile(e.target.value === "codex2" ? "codex2" : "codex");
+          {draft && (
+            <dialog
+              ref={dialog}
+              aria-labelledby="agent-heading"
+              onCancel={(e) => {
+                e.preventDefault();
+                cancel();
               }}
             >
-              <option value="codex">codex</option>
-              <option value="codex2">codex2</option>
-            </select>
-            <button className="primary" disabled={!!busy}>
-              <Plus />
-              {busy === "create" ? "Creating…" : createId ? "Retry creation" : "New task"}
-            </button>
-          </form>
-          <p>
-            Missing folders are created automatically. New task and Open refresh the context in{" "}
-            <code>.tabcoach/</code>.
-            <br />
-            Notes · Resources ({resources.length}) · Open tabs ({tabs.length}) · Jira tickets ({ticketCount})
-          </p>
+              <form
+                autoComplete="off"
+                onChange={() => setCreateId("")}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void launch();
+                }}
+              >
+                <h2 id="agent-heading">New agent</h2>
+                <label>
+                  Agent name (optional)
+                  <input
+                    autoFocus
+                    maxLength={120}
+                    value={draft.title}
+                    disabled={!!busy}
+                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Agent profile
+                  <select
+                    value={draft.profile}
+                    disabled={!!busy}
+                    onChange={(e) => setDraft({ ...draft, profile: e.target.value as AgentProfile })}
+                  >
+                    <option value="codex">codex</option>
+                    <option value="codex2">codex2</option>
+                    <option value="claude">claude</option>
+                  </select>
+                </label>
+                <label>
+                  Project folder
+                  <input
+                    placeholder="Default: ~/TabCoach/…"
+                    value={draft.directory}
+                    disabled={!!busy}
+                    onChange={(e) => setDraft({ ...draft, directory: e.target.value })}
+                  />
+                </label>
+                <p>
+                  Missing folders are created automatically. Context is saved in <code>.tabcoach/</code>.
+                  <br />
+                  Notes · Resources ({resources.length}) · Open tabs ({tabs.length}) · Jira tickets ({ticketCount})
+                </p>
+                {error && <p role="alert">{error}</p>}
+                <div>
+                  <button type="button" disabled={!!busy} onClick={cancel}>Cancel</button>
+                  <button className="primary" disabled={!!busy}>
+                    {busy === "create" ? "Creating…" : createId ? "Retry creation" : "Create agent"}
+                  </button>
+                </div>
+              </form>
+            </dialog>
+          )}
           {!sessions.length && (
             <div className="empty">
               <Terminal size={32} />
-              <strong>No tasks yet</strong>Create a task to start working in this space.
+              <strong>No agents yet</strong>Create an agent to start working in this space.
             </div>
           )}
           {sessions.map((session) => (
@@ -354,7 +505,7 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
                   <input
                     autoFocus
                     autoComplete="off"
-                    aria-label="New task name"
+                    aria-label="New agent name"
                     maxLength={160}
                     value={editing.title}
                     onFocus={(e) => e.target.select()}
@@ -382,11 +533,23 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
                     {busy === session.id ? "Opening…" : labels[session.status ?? "starting"]}
                   </span>
                   <time>{new Date(session.created).toLocaleString()}</time>
-                  <button className="outline" disabled={!!busy} onClick={() => void launch(session)}>
-                    Open
+                  <button
+                    title="View last reply"
+                    aria-label={"View last reply from " + session.title}
+                    onClick={() => setPreview(session)}
+                  >
+                    <Eye size={16} />
                   </button>
                   <button
-                    title="Rename task"
+                    title="Open agent"
+                    aria-label={"Open " + session.title}
+                    disabled={!!busy}
+                    onClick={() => void launch(session)}
+                  >
+                    <ExternalLink size={16} />
+                  </button>
+                  <button
+                    title="Rename agent"
                     aria-label={"Rename " + session.title}
                     disabled={!!busy}
                     onClick={() => setEditing({ id: session.id, title: session.title })}
@@ -403,7 +566,7 @@ export function Agents({ name, tabs, resources }: { name: string; tabs: Page[]; 
                         confirm(
                           "Remove “" +
                             session.title +
-                            "” from this space? The Codex session, Herdr tab and project files will be kept.",
+                            "” from this space? The agent session, Herdr tab and project files will be kept.",
                         )
                       )
                         void edit({ action: "remove", id: session.id });

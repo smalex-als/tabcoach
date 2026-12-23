@@ -741,33 +741,133 @@ aside button[data-insert="after"] {
 .notes textarea::placeholder {
   color: var(--muted);
 }
-.agents form {
+.agents .caption button {
+  margin-left: auto;
+}
+.agents dialog {
+  width: min(500px, 95%);
+}
+.agents .reply-preview {
+  width: min(760px, 95%);
+  max-height: 90vh;
+  overflow-wrap: anywhere;
+}
+.reply-preview .heading h2 {
+  flex: 1;
+}
+.reply-preview .heading [role="status"] {
+  color: var(--muted);
+  font-size: 13px;
+}
+.reply-markdown {
+  max-height: 52vh;
+  overflow: auto;
+  margin: 0 0 14px;
+  line-height: 1.65;
+  padding: 18px 20px;
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.reply-markdown :is(h1, h2, h3, h4, h5, h6) {
+  display: block;
+  margin: 1.2em 0 0.45em;
+  line-height: 1.3;
+}
+.reply-markdown h1 { font-size: 1.45em; }
+.reply-markdown h2 { font-size: 1.25em; }
+.reply-markdown h3 {
+  font-size: 1.1em;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+}
+.reply-markdown p { white-space: pre-line; }
+.reply-markdown :is(p, ul, ol, blockquote, pre, .reply-table) {
+  margin: 0.75em 0;
+}
+.reply-markdown > :first-child { margin-top: 0; }
+.reply-markdown > :last-child { margin-bottom: 0; }
+.reply-markdown :is(ul, ol) { padding-left: 1.6em; }
+.reply-markdown .task-list-item { list-style: none; }
+.agents .reply-markdown input[type="checkbox"] {
+  display: inline;
+  width: auto;
+  margin: 0 4px 0 -1.5em;
+}
+.reply-markdown blockquote {
+  padding-left: 14px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+.reply-markdown code {
+  font: 0.92em/1.55 ui-monospace, monospace;
+  padding: 2px 5px;
+  background: var(--control);
+  border-radius: 4px;
+}
+.reply-markdown pre, .reply-table { overflow-x: auto; }
+.reply-markdown pre {
+  background: #090f1b;
+  border-radius: 7px;
+  padding: 12px;
+}
+.reply-markdown pre code {
+  background: none;
+  padding: 0;
+}
+.reply-markdown table { border-collapse: collapse; }
+.reply-markdown :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+}
+.reply-markdown th { background: var(--surface); }
+.reply-markdown hr { border: 0; border-top: 1px solid var(--line); }
+.reply-markdown a {
+  display: inline;
+  padding: 0;
+}
+.reply-preview small {
+  color: var(--muted);
+}
+.reply-preview summary {
+  display: list-item;
+}
+.reply-preview details a { display: block; }
+.reply-preview a {
+  white-space: normal;
+  color: var(--ink);
+  text-decoration: underline;
+}
+.agents dialog label, .task-assignee {
+  display: block;
+  margin-top: 16px;
+  color: var(--label);
+}
+.agents dialog input, .agents dialog select, .tasks dialog select {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin-top: 6px;
+  padding: 10px;
+}
+.agents .rename-task {
+  flex: 1;
   display: flex;
-  flex-wrap: wrap;
   gap: 10px;
 }
-.agents label,
-.agents form > input {
-  flex: 1 1 175px;
-}
-.agents label,
-.agents form > input,
-.agents form > select {
-  min-width: 0;
+.agents .rename-task input {
+  flex: 1;
   padding: 10px 12px;
   background: var(--sidebar);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.agents label {
-  flex-grow: 2;
-  color: var(--muted);
-}
 .agents input {
   min-width: 0;
   color: var(--text);
 }
-.agents p:not([role]) {
+.agents > p:not([role]), .agents dialog > p:not([role]), .agents form > p:not([role]) {
   color: var(--muted);
   font-size: 13px;
   margin: 10px 0 24px;
@@ -804,9 +904,6 @@ aside button[data-insert="after"] {
 }
 @media (max-width: 980px) {
   .agents time { display: none; }
-}
-.agents .rename-task {
-  flex: 1;
 }
 aside section .agent-status {
   display: flex;
@@ -883,12 +980,9 @@ aside section .agent-status[data-status="idle"] {
   cursor: pointer;
 }
 @container (max-width: 550px) {
-  .task-row, .tasks .note-heading {
+  .task-row {
     flex-wrap: wrap;
     gap: 5px;
-  }
-  .tasks .note-heading h2 {
-    flex-basis: 70%;
   }
   .task-copy {
     flex-basis: calc(100% - 58px);
@@ -955,4 +1049,22 @@ aside section .agent-status[data-status="idle"] {
   width: 16px;
   height: 16px;
   accent-color: #818cf8;
+}
+
+.tasks .workflow[data-editing="true"] {
+  width: min(680px, 95%);
+}
+.workflow-picker select {
+  flex: 1;
+  margin: 0;
+}
+.workflow-picker button {
+  color: var(--ink);
+}
+.workflow-file, .workflow li {
+  overflow-wrap: anywhere;
+}
+.tasks .workflow textarea {
+  height: clamp(180px, 44vh, 520px);
+  font: 14px/1.55 ui-monospace, monospace;
 }

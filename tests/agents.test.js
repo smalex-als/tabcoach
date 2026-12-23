@@ -34,7 +34,7 @@ test("session IDs and project paths are validated before launching Codex", async
   await assert.rejects(projectDirectory("/tmp/\n"), /Invalid/);
   await assert.rejects(projectDirectory(process.execPath), /not found/);
   await assert.rejects(agentAction({ action: "list", space: "../outside" }), /Invalid space/);
-  await assert.rejects(agentAction({ action: "open", space: randomUUID(), id: "../other" }), /Invalid Codex/);
+  await assert.rejects(agentAction({ action: "open", space: randomUUID(), id: "../other" }), /Invalid agent/);
 });
 
 test("creating sessions preserves previous IDs and isolates spaces sharing the same folder", async (t) => {
@@ -67,7 +67,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   for (const [result, dir] of [[a, ".codex"], [b, ".codex-second"]]) {
     assert.equal(await readFile(join(home, result.session.id + ".home"), "utf8"), join(home, dir));
   }
-  await assert.rejects(agentAction({ action: "create", space, profile: "/tmp" }), /Invalid Codex profile/);
+  await assert.rejects(agentAction({ action: "create", space, profile: "/tmp" }), /Invalid agent profile/);
   assert.notEqual(a.session.id, b.session.id);
   assert.equal(a.session.directory, home);
   assert.deepEqual((await agentAction({ action: "list", space })).sessions, [
@@ -289,4 +289,53 @@ test("Run writes an isolated task snapshot and persists delivery and review acro
   await rm(join(home, "herdr"));
   assert.equal((await check()).states[runId], "review");
   await assert.rejects(agentAction({ ...input, runId: "../invalid" }), /Invalid task/);
+});
+
+test("Claude launches through Herdr, resumes a persisted conversation and receives its own task", async (t) => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "tc-claude-")));
+  const previous = { HOME: process.env.HOME, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  process.env.HOME = process.env.PATH = process.env.CLAUDE_CONFIG_DIR = home;
+  const space = randomUUID();
+  const input = { action: "create", profile: "claude", space, directory: home, title: "Research", requestId: randomUUID() };
+  const { session } = await agentAction(input);
+  assert.equal(session.profile, "claude");
+  assert.equal((await agentAction(input)).session.id, session.id);
+  const log = join(home, "calls");
+  await writeFile(join(home, "herdr"), `#!${process.execPath}
+const fs=require("node:fs");
+const args=process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
+const agents=[{agent:"claude",agent_session:{value:"${session.id}"},interactive_ready:true,terminal_id:"term",pane_id:"pane",agent_status:"idle"}];
+console.log(JSON.stringify({result:{agents}}));
+`, { mode: 0o700 });
+  const { startAgent, sendAssignment } = await tsImport("../src/herdr.ts", import.meta.url);
+  await startAgent("pane", session);
+  const { mkdir } = await import("node:fs/promises");
+  const project = join(home, "projects", "demo");
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, session.id + ".jsonl"), "{}\n");
+  await startAgent("pane", session);
+  const run = randomUUID();
+  const receipts = [];
+  await sendAssignment(session.id, run, async (r) => receipts.push(r.state), "claude");
+  assert.deepEqual(receipts, ["sending", "accepted"]);
+  const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  const starts = calls.filter(args => args.includes("start"));
+  for (const [i, mode] of ["--session-id", "--resume"].entries()) {
+    const args = starts[i];
+    assert.equal(args[args.indexOf("--kind") + 1], "claude");
+    assert.equal(args[args.indexOf(mode) + 1], session.id);
+    assert.ok(args.at(-1).includes("TabCoach: open https://"));
+    assert.ok(!args.includes("--approve-for-me"));
+  }
+  const prompt = calls.find(args => args.includes("prompt")).join(" ");
+  assert.ok(prompt.includes(run + ".md"));
+  assert.ok(prompt.includes("TabCoach: open https://"));
 });

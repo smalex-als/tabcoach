@@ -1346,7 +1346,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
       const result = await agentAction(await readJsonBody(request));
       sendJson(response, 200, { ok: true, ...result });
     } catch (error) {
-      sendJson(response, 400, { ok: false, error: error instanceof Error ? error.message : "Codex failed." });
+      sendJson(response, 400, { ok: false, error: error instanceof Error ? error.message : "Agent failed." });
     }
     return;
   }
