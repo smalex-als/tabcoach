@@ -192,6 +192,9 @@ test("run tracking requires a confirmed prompt and new completion in the same te
   assert.equal(receiptState(receipt, [{ ...agent, agent_status: "blocked" }]), "blocked");
   const complete = { ...agent, completion_seq: 12 };
   assert.equal(receiptState(receipt, [complete]), "review");
+  assert.equal(receiptState(receipt, [{ ...complete, agent_status: "blocked" }]), "review");
+  assert.equal(receiptState(receipt, [{ ...complete, agent_status: "blocked" }], true), "blocked");
+  assert.equal(receiptState(receipt, [{ ...complete, agent_status: "working" }], true), "working");
   assert.equal(receiptState(receipt, [{ ...complete, terminal_id: "another" }]), "unknown");
   assert.equal(receiptState({ ...receipt, state: "uncertain" }, [complete]), "unknown");
   assert.equal(receiptState({ ...receipt, state: "review" }, []), "review");
@@ -264,7 +267,7 @@ test("Run writes an isolated task snapshot and persists delivery and review acro
     join(home, "herdr"),
     `#!${process.execPath}
  const fs=require("node:fs"),log=${JSON.stringify(log)};
- const agents=[{agent:"codex",agent_session:{value:"${id}"},interactive_ready:true,terminal_id:"T",pane_id:"P",agent_status:"idle",completion_seq:fs.existsSync(log)?2:1}];
+ const agents=[{agent:"codex",agent_session:{value:"${id}"},interactive_ready:true,terminal_id:"T",pane_id:"P",agent_status:"idle",completion_seq:fs.existsSync(log)?fs.readFileSync(log,"utf8").split("submitted").length:1}];
  if(process.argv[3]==="prompt")fs.appendFileSync(log,"submitted");
  console.log(JSON.stringify({result:{snapshot:{agents},agents}}));
  `,
@@ -285,9 +288,38 @@ test("Run writes an isolated task snapshot and persists delivery and review acro
   assert.match(text, /Draft tests.*Cover empty values.*Context A/s);
   assert.equal(await readFile(log, "utf8"), "submitted");
   const check = () => agentAction({ action: "runs", space, runIds: [runId] });
-  assert.equal((await check()).states[runId], "review");
-  await rm(join(home, "herdr"));
-  assert.equal((await check()).states[runId], "review");
+  const initial = await check();
+  assert.equal(initial.states[runId], "review");
+  assert.ok(initial.timings[runId].startedAt <= initial.timings[runId].observedAt);
+  assert.equal(initial.timings[runId].repliedAt, undefined);
+  assert.deepEqual((await check()).timings, initial.timings);
+  const second = randomUUID();
+  await agentAction({ ...input, runId: second, title: "Next task" });
+  const both = async () => (await agentAction({ action: "runs", space, runIds: [second, runId] })).states;
+  assert.deepEqual(await both(), { [runId]: "finished", [second]: "review" });
+  assert.equal((await check()).states[runId], "finished");
+  // Avoid activating a real terminal on macOS during this mock Herdr test.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  try {
+    const open = (token) => agentAction({ action: "open", space, id, runId: token });
+    await open(runId);
+    assert.equal((await both())[second], "review");
+    await open(second);
+    assert.deepEqual(await both(), { [runId]: "finished", [second]: "finished" });
+    await agentAction({ ...input, runId: second });
+    assert.equal((await both())[second], "finished");
+    const third = randomUUID();
+    await agentAction({ ...input, runId: third });
+    const latest = async () => (await agentAction({ action: "runs", space, runIds: [third] })).states[third];
+    assert.equal(await latest(), "review");
+    await rm(join(home, "herdr"));
+    await assert.rejects(open(third), /Herdr/);
+    assert.equal(await latest(), "review");
+    assert.deepEqual(await both(), { [runId]: "finished", [second]: "finished" });
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
   await assert.rejects(agentAction({ ...input, runId: "../invalid" }), /Invalid task/);
 });
 

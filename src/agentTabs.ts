@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { transcript, type HistorySession } from "./agentHistory.js";
+import { finalReply, transcript, type HistorySession } from "./agentHistory.js";
 
 export const tabInstructions =
   " Only when the user explicitly asks to open links in this TabCoach space, end your final answer with up to 8 lines, " +
@@ -32,29 +32,6 @@ function requestedLinks(text: string) {
   return [...urls].reverse();
 }
 
-function finalAnswer(line: string, session: HistorySession, since: number) {
-  const row = JSON.parse(line);
-  const when = Date.parse(row.timestamp);
-  if (!Number.isFinite(when) || when <= since || when > Date.now() + 1000) return;
-  const claude = session.profile === "claude";
-  const message = claude ? row.message : row.payload;
-  if (message?.role !== "assistant" || message.type !== "message" || !Array.isArray(message.content)) return;
-  if (claude) {
-    if (
-      row.type !== "assistant" ||
-      row.sessionId !== session.id ||
-      row.isSidechain ||
-      message.stop_reason !== "end_turn"
-    )
-      return;
-  } else if (row.type !== "response_item" || message.phase !== "final_answer") return;
-  const text = message.content
-    .filter((block: { type: string }) => block.type === (claude ? "text" : "output_text"))
-    .map((block: { text: string }) => block.text)
-    .join("\n");
-  if (text.trim()) return { when, text, urls: requestedLinks(text) };
-}
-
 // Polling looks forward for pending tab requests. An explicit preview reads
 // backwards for the latest reply, independent of the polling cursor/cache.
 const checked = new Map<string, string>();
@@ -75,8 +52,10 @@ async function readAnswer(session: HistorySession, since?: number) {
     for (const line of lines) {
       if (since !== undefined && !line.includes("TabCoach: open ")) continue;
       try {
-        const answer = finalAnswer(line, session, since ?? 0);
-        if (answer && (since === undefined || answer.urls.length)) return answer;
+        const answer = finalReply(line, session, since);
+        if (!answer) continue;
+        const urls = requestedLinks(answer.text);
+        if (since === undefined || urls.length) return { ...answer, urls };
       } catch {
         // A CLI may still be appending the final record.
       }

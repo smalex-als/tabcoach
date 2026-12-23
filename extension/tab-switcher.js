@@ -18,8 +18,6 @@ const OPEN_GROUP_BOOKMARK_MESSAGE = "tabcoach:open-group-bookmark";
 const TOGGLE_BOOKMARK_MESSAGE = "tabcoach:toggle-bookmark";
 const COPY_TAB_URL_MESSAGE = "tabcoach:copy-tab-url";
 const LOG_TAB_EVENT_MESSAGE = "tabcoach:log-tab-event";
-const GET_DESKTOP_APPS_MESSAGE = "tabcoach:get-desktop-apps";
-const LAUNCH_DESKTOP_APP_MESSAGE = "tabcoach:launch-desktop-app";
 const GET_APP_BOOKMARKS_MESSAGE = "tabcoach:get-app-bookmarks";
 const ADD_APP_BOOKMARK_MESSAGE = "tabcoach:add-app-bookmark";
 const OPEN_APP_BOOKMARK_MESSAGE = "tabcoach:open-app-bookmark";
@@ -46,7 +44,6 @@ const groupColors = {
   orange: "#fb923c"
 };
 const ungroupedColor = "#6b7280";
-const FALLBACK_DESKTOP_APPS = [{ id: "iterm", label: "iTerm" }];
 const TRACKING_PARAMS = new Set([
   "fbclid",
   "gclid",
@@ -66,7 +63,7 @@ const TRACKING_PARAMS = new Set([
 const params = new URLSearchParams(window.location.search);
 const windowId = Number(params.get("windowId"));
 const list = document.getElementById("list");
-const desktopApps = document.getElementById("desktopApps");
+const launcherFooter = document.getElementById("launcherFooter");
 const searchInput = document.getElementById("searchInput");
 const newTabButton = document.getElementById("newTabButton");
 const aiGroupButton = document.getElementById("aiGroupButton");
@@ -84,7 +81,6 @@ let visibleTabs = [];
 let rows = [];
 let tabRows = [];
 let appBookmarks = [];
-let desktopAppItems = FALLBACK_DESKTOP_APPS;
 let workspaceLaunchGroups = [];
 let launchersExpanded = false;
 let sortMode = "window";
@@ -1649,8 +1645,8 @@ function logCopyTabUrl(tab, copied) {
   });
 }
 
-function setDesktopAppStatus(message, tone = "muted") {
-  let status = desktopApps.querySelector(".desktop-app-status");
+function setLauncherStatus(message, tone = "muted") {
+  let status = launcherFooter.querySelector(".launcher-status");
   if (!message) {
     status?.remove();
     return;
@@ -1658,21 +1654,13 @@ function setDesktopAppStatus(message, tone = "muted") {
 
   if (!status) {
     status = document.createElement("div");
-    status.className = "desktop-app-status";
+    status.className = "launcher-status";
     status.setAttribute("role", "status");
-    desktopApps.appendChild(status);
+    launcherFooter.appendChild(status);
   }
 
   status.dataset.tone = tone;
   status.textContent = message;
-}
-
-function getSafeDesktopApps(apps) {
-  return Array.isArray(apps)
-    ? apps
-        .filter((app) => typeof app?.id === "string" && app.id.length > 0 && typeof app?.label === "string" && app.label.length > 0)
-        .map((app) => ({ id: app.id, label: app.label }))
-    : [];
 }
 
 function getSafeWorkspaceLaunchGroups(groups) {
@@ -1727,29 +1715,6 @@ function getFaviconUrl(rawUrl) {
   return `https://www.google.com/s2/favicons?domain_url=${encodeURIComponent(rawUrl)}&sz=64`;
 }
 
-async function launchDesktopApp(app, button) {
-  const originalText = button.textContent;
-  button.disabled = true;
-  button.textContent = "...";
-  setDesktopAppStatus("");
-
-  try {
-    await sendMessage({ type: LAUNCH_DESKTOP_APP_MESSAGE, appId: app.id }).then((response) =>
-      assertResponse(response, `Could not open ${app.label}`)
-    );
-    button.textContent = "✓";
-    setTimeout(() => {
-      button.disabled = false;
-      button.textContent = originalText;
-    }, 700);
-  } catch (error) {
-    button.disabled = false;
-    button.textContent = originalText;
-    console.error("Tabcoach desktop app launch failed", error);
-    setDesktopAppStatus(error instanceof Error ? error.message : String(error), "error");
-  }
-}
-
 async function launchWorkspaceLaunchGroup(group, button) {
   const originalText = button.textContent;
   const usesRichButton = button.classList.contains("app-launcher-item");
@@ -1758,7 +1723,7 @@ async function launchWorkspaceLaunchGroup(group, button) {
   if (!usesRichButton) {
     button.textContent = "...";
   }
-  setDesktopAppStatus("");
+  setLauncherStatus("");
 
   try {
     const response = await sendMessage({ type: LAUNCH_WORKSPACE_LAUNCH_GROUP_MESSAGE, groupId: group.id }).then((result) =>
@@ -1794,7 +1759,7 @@ async function launchWorkspaceLaunchGroup(group, button) {
       button.textContent = originalText;
     }
     console.error("Tabcoach workspace launch failed", error);
-    setDesktopAppStatus(error instanceof Error ? error.message : String(error), "error");
+    setLauncherStatus(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -1813,7 +1778,7 @@ async function openAppBookmarkInGroup(bookmark, groupId, button = null, insertIn
       button.textContent = "...";
     }
   }
-  setDesktopAppStatus("");
+  setLauncherStatus("");
 
   try {
     const response = await sendMessage({
@@ -1853,50 +1818,45 @@ async function openAppBookmarkInGroup(bookmark, groupId, button = null, insertIn
       }
     }
     console.error("Tabcoach app bookmark open failed", error);
-    setDesktopAppStatus(error instanceof Error ? error.message : String(error), "error");
+    setLauncherStatus(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
 function renderLaunchers() {
-  desktopApps.replaceChildren();
+  launcherFooter.replaceChildren();
   document.querySelector(".app-launcher-panel")?.remove();
   const safeAppBookmarks = getSafeAppBookmarks(appBookmarks);
   const safeWorkspaces = getSafeWorkspaceLaunchGroups(workspaceLaunchGroups);
-  const safeApps = getSafeDesktopApps(desktopAppItems);
 
-  if (safeAppBookmarks.length === 0 && safeWorkspaces.length === 0 && safeApps.length === 0) {
-    desktopApps.hidden = true;
+  if (safeAppBookmarks.length === 0 && safeWorkspaces.length === 0) {
+    launcherFooter.hidden = true;
     return;
   }
 
-  desktopApps.hidden = false;
-  const hasRareLaunchers = safeAppBookmarks.length > 0 || safeWorkspaces.length > 0;
+  launcherFooter.hidden = false;
+  const toggleButton = document.createElement("button");
+  toggleButton.type = "button";
+  toggleButton.className = "launcher-toggle";
+  toggleButton.textContent = "Links";
+  toggleButton.title = launchersExpanded ? "Hide bookmarks and spaces" : "Show bookmarks and spaces";
+  toggleButton.setAttribute("aria-label", toggleButton.title);
+  toggleButton.setAttribute("aria-expanded", String(launchersExpanded));
+  toggleButton.addEventListener("click", () => {
+    launchersExpanded = !launchersExpanded;
+    renderLaunchers();
+  });
+  launcherFooter.appendChild(toggleButton);
 
-  if (hasRareLaunchers) {
-    const toggleButton = document.createElement("button");
-    toggleButton.type = "button";
-    toggleButton.className = "launcher-toggle";
-    toggleButton.textContent = "Apps";
-    toggleButton.title = launchersExpanded ? "Hide app launcher" : "Show app launcher";
-    toggleButton.setAttribute("aria-label", toggleButton.title);
-    toggleButton.setAttribute("aria-expanded", String(launchersExpanded));
-    toggleButton.addEventListener("click", () => {
-      launchersExpanded = !launchersExpanded;
-      renderLaunchers();
-    });
-    desktopApps.appendChild(toggleButton);
-  }
-
-  if (hasRareLaunchers && launchersExpanded) {
+  if (launchersExpanded) {
     const panel = document.createElement("section");
     panel.className = "app-launcher-panel";
-    panel.setAttribute("aria-label", "App launcher");
+    panel.setAttribute("aria-label", "Bookmarks and spaces");
 
     const panelHeader = document.createElement("div");
     panelHeader.className = "app-launcher-header";
     const title = document.createElement("div");
     title.className = "app-launcher-title";
-    title.textContent = "Apps";
+    title.textContent = "Bookmarks and spaces";
     panelHeader.appendChild(title);
     panel.appendChild(panelHeader);
 
@@ -1984,33 +1944,8 @@ function renderLaunchers() {
       panel.append(workspaceTitle, workspaceGrid);
     }
 
-    shell?.insertBefore(panel, desktopApps);
+    shell?.insertBefore(panel, launcherFooter);
   }
-
-  if (safeApps.length > 0) {
-    const appButtons = document.createElement("div");
-    appButtons.className = "desktop-app-buttons";
-
-    safeApps.forEach((app) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "desktop-app-button";
-      button.textContent = app.label;
-      button.title = `Open ${app.label}`;
-      button.setAttribute("aria-label", `Open ${app.label}`);
-      button.addEventListener("click", () => {
-        void launchDesktopApp(app, button);
-      });
-      appButtons.appendChild(button);
-    });
-
-    desktopApps.appendChild(appButtons);
-  }
-}
-
-function renderDesktopApps(apps) {
-  desktopAppItems = apps;
-  renderLaunchers();
 }
 
 function renderWorkspaceLaunchGroups(groups) {
@@ -2023,20 +1958,6 @@ function renderAppBookmarks(bookmarks) {
   renderLaunchers();
 }
 
-async function loadDesktopApps() {
-  renderDesktopApps(FALLBACK_DESKTOP_APPS);
-
-  try {
-    const response = await sendMessage({ type: GET_DESKTOP_APPS_MESSAGE }).then((result) =>
-      assertResponse(result, "Could not load desktop apps")
-    );
-    renderDesktopApps(response.apps);
-  } catch (error) {
-    console.warn("Tabcoach desktop app list failed", error);
-    setDesktopAppStatus(error instanceof Error ? error.message : String(error), "error");
-  }
-}
-
 async function loadWorkspaceLaunchGroups() {
   renderWorkspaceLaunchGroups([]);
 
@@ -2047,7 +1968,7 @@ async function loadWorkspaceLaunchGroups() {
     renderWorkspaceLaunchGroups(response.groups);
   } catch (error) {
     console.warn("Tabcoach workspace list failed", error);
-    setDesktopAppStatus(error instanceof Error ? error.message : String(error), "error");
+    setLauncherStatus(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -2061,7 +1982,7 @@ async function loadAppBookmarks() {
     renderAppBookmarks(response.bookmarks);
   } catch (error) {
     console.warn("Tabcoach app bookmark list failed", error);
-    setDesktopAppStatus(error instanceof Error ? error.message : String(error), "error");
+    setLauncherStatus(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -2790,7 +2711,7 @@ function renderTabs({ scrollBlock = "nearest", updateRowState = true } = {}) {
             const bookmark = getAppBookmarkById(draggedAppBookmarkId);
             draggedAppBookmarkId = null;
             if (!bookmark) {
-              setDesktopAppStatus("App bookmark not found", "error");
+              setLauncherStatus("App bookmark not found", "error");
               return;
             }
 
@@ -2910,7 +2831,7 @@ function renderTabs({ scrollBlock = "nearest", updateRowState = true } = {}) {
         clearAppBookmarkDropTarget();
         draggedAppBookmarkId = null;
         if (!bookmark) {
-          setDesktopAppStatus("App bookmark not found", "error");
+          setLauncherStatus("App bookmark not found", "error");
           return;
         }
 
@@ -3375,7 +3296,6 @@ document.addEventListener("keydown", (event) => {
   }
 }, { capture: true });
 
-void loadDesktopApps();
 void loadAppBookmarks();
 void loadWorkspaceLaunchGroups();
 void loadTabs();

@@ -1,4 +1,4 @@
-import { claudeTranscript, codexHome, type AgentProfile } from "./agentHistory.js";
+import { claudeTranscript, codexHome, type AgentProfile, type RunTiming } from "./agentHistory.js";
 import { tabInstructions } from "./agentTabs.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { execFile } from "node:child_process";
@@ -230,7 +230,7 @@ export async function startAgent(paneId: string, session: Session) {
   }
 }
 
-export type Receipt = {
+export type Receipt = RunTiming & {
   sessionId: string;
   terminal: string;
   baseline: number;
@@ -258,6 +258,7 @@ export async function sendAssignment(id: string, runId: string, save: (receipt: 
     sessionId: id,
     terminal: agent.terminal_id!,
     baseline: agent.completion_seq ?? 0,
+    startedAt: Date.now(),
     state: "sending",
   };
   await save(receipt);
@@ -288,21 +289,23 @@ export async function sendAssignment(id: string, runId: string, save: (receipt: 
   await save({ ...receipt, state: "accepted" });
 }
 
-export function receiptState(receipt: Receipt, agents: Agent[]) {
+export function receiptState(receipt: Receipt, agents: Agent[], current = false) {
   if (receipt.state === "review") return "review";
   const agent = findAgent(agents, receipt.sessionId);
   if (receipt.state !== "accepted" || !agent || agent.terminal_id !== receipt.terminal) return "unknown";
+  // An older run must not pick up the current turn's request for input.
+  const completed = (agent.completion_seq ?? 0) > receipt.baseline;
+  if (!current && completed) return "review";
   if (agent.agent_status === "blocked") return "blocked";
-  if ((agent.completion_seq ?? 0) > receipt.baseline) return "review";
   if (agent.agent_status === "working") return "working";
-  return "unknown";
+  return completed ? "review" : "unknown";
 }
 
-export async function readRunStates(receipts: Record<string, Receipt>) {
+export async function readRunStates(receipts: Record<string, Receipt>, current: Set<string>) {
   const agents = Object.values(receipts).some((r) => r.state === "accepted")
-    ? (await herdr("agent", "list")).agents
+    ? await herdr("agent", "list").then((r) => r.agents).catch(() => [])
     : [];
   return Object.fromEntries(
-    Object.entries(receipts).map(([id, receipt]) => [id, receiptState(receipt, agents)]),
+    Object.entries(receipts).map(([id, receipt]) => [id, receiptState(receipt, agents, current.has(id))]),
   );
 }

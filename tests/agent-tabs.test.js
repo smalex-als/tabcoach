@@ -87,8 +87,13 @@ for (const profile of ["codex", "codex2", "claude"]) {
     assert.deepEqual(batch, { id, space, when: created + 1000, urls: [url] });
     assert.deepEqual(await poll({ since: batch.when }), []);
     assert.deepEqual(await poll({ space: randomUUID() }), []);
-    await writeFile(path, valid + answer("A newer reply") + answer("Private input", { role: "user" }) +
-      answer("In progress", claude ? { stop_reason: "tool_use" } : { phase: "commentary" }));
+    await writeFile(
+      path,
+      valid +
+        answer("A newer reply") +
+        answer("Private input", { role: "user" }) +
+        answer("In progress", claude ? { stop_reason: "tool_use" } : { phase: "commentary" }),
+    );
     assert.deepEqual((await preview()).reply, { text: "A newer reply", when: created + 1000, urls: [] });
     assert.deepEqual(await poll(), [batch]);
     await assert.rejects(poll({ id: "../other" }), /Invalid session/);
@@ -144,3 +149,84 @@ test("links follow a renamed space into its parked group without activating or d
   assert.equal(await context.placeAgentTabs(target, urls), false);
   assert.deepEqual(calls, [[2, false], 7, [5, urls[1], false]]);
 });
+
+for (const profile of ["codex", "codex2", "claude"]) {
+  test(profile + " matches the first final answer to each run and ignores later conversations", async (t) => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), "tc-time-")));
+    const previous = {
+      HOME: process.env.HOME,
+      CODEX_HOME: process.env.CODEX_HOME,
+      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+    };
+    process.env.HOME = home;
+    process.env.CODEX_HOME = join(home, ".codex-second");
+    process.env.CLAUDE_CONFIG_DIR = join(home, ".claude");
+    t.after(async () => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(home, { recursive: true, force: true });
+    });
+    const space = randomUUID(),
+      id = randomUUID();
+    const folder = join(home, ".tabcoach", "agents", space);
+    const claude = profile === "claude";
+    const created = Date.parse("2026-01-01T00:01:00Z");
+    const session = { id, profile: profile === "codex" ? undefined : profile, created, directory: home };
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, id + ".json"), JSON.stringify(session));
+    const runs = [randomUUID(), randomUUID(), randomUUID()];
+    for (const token of runs)
+      await writeFile(
+        join(folder, "run-" + token + ".json"),
+        JSON.stringify({ sessionId: id, state: "review" }),
+      );
+    const root = claude
+      ? join(home, ".claude", "projects", "demo")
+      : join(home, profile === "codex" ? ".codex" : ".codex-second", "sessions", "2026", "01", "01");
+    await mkdir(root, { recursive: true });
+    const path = join(root, (claude ? "" : "rollout-2026-01-01-") + id + ".jsonl");
+    const prompt = (token) => "Execute the user's task in .tabcoach/" + token + ".md in this project.";
+    function message(n, role, text, final = true) {
+      const timestamp = new Date(created + n * 1000).toISOString();
+      const content = [{ type: claude ? "text" : role === "user" ? "input_text" : "output_text", text }];
+      const msg = { type: "message", role, content };
+      return JSON.stringify(
+        claude
+          ? {
+              timestamp,
+              type: role,
+              sessionId: id,
+              message: { ...msg, stop_reason: final ? "end_turn" : "tool_use" },
+            }
+          : {
+              timestamp,
+              type: "response_item",
+              payload: { ...msg, phase: final ? "final_answer" : "commentary" },
+            },
+      );
+    }
+    const lines = [
+      message(1, "user", prompt(runs[0])),
+      message(2, "assistant", "progress", false),
+      message(3, "assistant", "Which project?"),
+      message(4, "user", "The first one"),
+      message(5, "assistant", "Follow-up"),
+      message(6, "user", prompt(runs[1])),
+      message(7, "assistant", "Result"),
+      message(8, "user", prompt(runs[2])),
+      message(9, "user", "Different question"),
+      message(10, "assistant", "Unrelated answer"),
+    ];
+    await writeFile(path, lines.join("\n"));
+    const check = () => agentAction({ action: "runs", space, runIds: runs });
+    const { timings } = await check();
+    assert.equal(timings[runs[0]].startedAt, created + 1000);
+    assert.equal(timings[runs[0]].repliedAt, created + 3000);
+    assert.equal(timings[runs[1]].repliedAt, created + 7000);
+    assert.equal(timings[runs[2]].repliedAt, undefined);
+    await rm(path);
+    assert.deepEqual((await check()).timings, timings);
+  });
+}

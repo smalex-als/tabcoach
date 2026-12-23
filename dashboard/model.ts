@@ -1,6 +1,11 @@
 export type Link = { title: string; url: string };
 export type Snapshot = { when: number; links: Link[] };
-export type Project = { name: string; color: string; history: Snapshot[]; archive?: Snapshot };
+export type SpaceStatus = {
+  state: "active" | "waiting" | "paused" | "done";
+  reason?: string;
+  reminder?: { when: number; id: string };
+};
+export type Project = { status?: SpaceStatus; name: string; color: string; history: Snapshot[]; archive?: Snapshot };
 
 export function nameOf(title?: string) {
   return title?.trim().replace(/\s+/g, " ") || "";

@@ -318,7 +318,7 @@ export async function archiveSpace(name: string) {
         name +
         "”? This saves the space and closes " +
         tabs.length +
-        " tabs. Unsaved page edits will be lost. Bookmarks and history are kept.",
+        " tabs. Unsaved page edits will be lost. Notes, tasks, bookmarks and history are kept.",
     )
   )
     return false;

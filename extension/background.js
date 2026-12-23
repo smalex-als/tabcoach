@@ -1,4 +1,4 @@
-importScripts("workspace.js", "autosave.js", "agent-tabs.js");
+importScripts("workspace.js", "autosave.js", "agent-tabs.js", "reminders.js");
 registerSpaceAutosave();
 
 const DEFAULT_SETTINGS = {
@@ -19,8 +19,6 @@ const SYNC_ENDPOINT = "/api/sync";
 const TAB_SWITCH_LOG_ENDPOINT = "/api/tab-switch";
 const TAB_SWITCH_STATS_ENDPOINT = "/api/tab-switch-stats";
 const TAB_EVENT_LOG_ENDPOINT = "/api/tab-event";
-const DESKTOP_APPS_ENDPOINT = "/api/desktop-apps";
-const DESKTOP_APP_LAUNCH_ENDPOINT = "/api/desktop-apps/launch";
 const SUGGEST_GROUPS_ENDPOINT = "/api/suggest-groups";
 const SUGGEST_GROUP_FOR_TAB_ENDPOINT = "/api/suggest-group-for-tab";
 const SYNC_ALARM = "tabcoach-sync";
@@ -55,8 +53,6 @@ const TOGGLE_BOOKMARK_MESSAGE = "tabcoach:toggle-bookmark";
 const COPY_TAB_URL_MESSAGE = "tabcoach:copy-tab-url";
 const LOG_TAB_EVENT_MESSAGE = "tabcoach:log-tab-event";
 const GET_TAB_SWITCH_STATS_MESSAGE = "tabcoach:get-tab-switch-stats";
-const GET_DESKTOP_APPS_MESSAGE = "tabcoach:get-desktop-apps";
-const LAUNCH_DESKTOP_APP_MESSAGE = "tabcoach:launch-desktop-app";
 const GET_APP_BOOKMARKS_MESSAGE = "tabcoach:get-app-bookmarks";
 const ADD_APP_BOOKMARK_MESSAGE = "tabcoach:add-app-bookmark";
 const OPEN_APP_BOOKMARK_MESSAGE = "tabcoach:open-app-bookmark";
@@ -2846,59 +2842,6 @@ async function getTabSwitchStatsFromServer() {
   return response.json();
 }
 
-async function getDesktopAppsFromServer() {
-  const settings = await getSettings();
-  if (!settings.localServerEnabled) {
-    return [];
-  }
-
-  const response = await fetchLocalServer("desktop-apps", DESKTOP_APPS_ENDPOINT);
-  if (!response.ok) {
-    throw new Error(`Desktop apps server returned ${response.status}`);
-  }
-
-  const result = await response.json();
-  return Array.isArray(result.apps) ? result.apps : [];
-}
-
-async function launchDesktopAppFromServer(appId) {
-  const settings = await getSettings();
-  if (!settings.localServerEnabled) {
-    throw new Error("Local server integration is disabled");
-  }
-
-  if (typeof appId !== "string" || appId.length === 0) {
-    throw new Error("Invalid desktop app id");
-  }
-
-  const response = await fetchLocalServer("desktop-app-launch", DESKTOP_APP_LAUNCH_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      source: "chrome-extension:tab-switcher",
-      appId
-    })
-  });
-
-  if (!response.ok) {
-    let message = `Desktop app server returned ${response.status}`;
-    try {
-      const result = await response.json();
-      if (typeof result?.error === "string" && result.error.length > 0) {
-        message = result.error;
-      }
-    } catch {
-      // Keep the HTTP status fallback when the server does not return JSON.
-    }
-
-    throw new Error(message);
-  }
-
-  return response.json();
-}
-
 async function getWorkspaceLaunchGroups() {
   const settings = await getSettings();
   return settings.workspaceLaunchGroups;
@@ -3385,32 +3328,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       })
       .catch((error) => {
         console.error("Tabcoach tab switch stats failed", error);
-        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
-      });
-
-    return true;
-  }
-
-  if (message?.type === GET_DESKTOP_APPS_MESSAGE) {
-    void getDesktopAppsFromServer()
-      .then((apps) => {
-        sendResponse({ ok: true, apps });
-      })
-      .catch((error) => {
-        console.error("Tabcoach desktop app list failed", error);
-        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
-      });
-
-    return true;
-  }
-
-  if (message?.type === LAUNCH_DESKTOP_APP_MESSAGE) {
-    void launchDesktopAppFromServer(message.appId)
-      .then((result) => {
-        sendResponse({ ok: true, app: result?.app, launched: Boolean(result?.launched) });
-      })
-      .catch((error) => {
-        console.error("Tabcoach desktop app launch failed", error);
         sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
       });
 

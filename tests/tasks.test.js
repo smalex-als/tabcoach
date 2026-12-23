@@ -102,3 +102,14 @@ test("manual tasks receive independent agents", () => {
   assert.equal(newAgentProfile("new"), "codex");
   assert.equal(newAgentProfile("saved-session"), undefined);
 });
+
+test("only checking a task sets its completion date and restoring it clears that date", async () => {
+  const { toggleTask } = await tsImport("../dashboard/taskModel.ts", import.meta.url);
+  const task = { ...newTask(), title: "Review", run: { id: "r", sessionId: "s" } };
+  const done = toggleTask(task);
+  assert.equal(done.done, true);
+  assert.ok(Number.isFinite(done.completedAt));
+  assert.equal(toggleTask(done).completedAt, undefined);
+  assert.deepEqual(done.run, task.run);
+  assert.equal(task.completedAt, undefined);
+});

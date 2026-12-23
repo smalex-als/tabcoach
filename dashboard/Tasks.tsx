@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Play, RotateCcw, GripVertical, Plus, Trash2, Undo2 } from "lucide-react";
 import { runTask, useRunStates } from "./taskRuns.ts";
-import type { Link } from "./model.ts";
+import { noteDate, type Link } from "./model.ts";
 import { listAssignees, request } from "./Agents.tsx";
 import { key, tasksKey, type Page } from "./browser.ts";
 import { Workflow } from "./Workflow.tsx";
 import { NoteBody } from "./Notes.tsx";
-import { newTask, newAgentProfile, moveTask, readBoard, type Board, type Task } from "./taskModel.ts";
+import { newTask, toggleTask, newAgentProfile, moveTask, readBoard, type Board, type Task } from "./taskModel.ts";
 
 type Loaded = { field: string; value?: Board; error?: string };
 export function useBoard(name?: string) {
@@ -81,10 +81,10 @@ export function Tasks({
   const [refresh, reload] = useState(0);
   const runIds =
     value?.tasks
-      .flatMap((t) => (t.run && !t.done ? [t.run.id] : []))
+      .flatMap((t) => (t.run ? [t.run.id] : []))
       .sort()
       .join(" ") ?? "";
-  const states = useRunStates(space, runIds, refresh);
+  const { states, timings } = useRunStates(space, runIds, refresh);
   function active(t: Task) {
     const state = t.run && states[t.run.id];
     return starting === t.id || state === "working" || state === "blocked";
@@ -103,11 +103,12 @@ export function Tasks({
       setStarting("");
     }
   }
-  async function open(id: string) {
+  async function open(id: string, runId?: string) {
     if (!space) return;
     setError("");
     try {
-      await request(space, { action: "open", spaceName: name, id });
+      await request(space, { action: "open", spaceName: name, id, runId });
+      if (runId) reload((n) => n + 1);
     } catch (e) {
       setError(String(e));
     }
@@ -126,7 +127,8 @@ export function Tasks({
       const labels = {
         working: "Working",
         blocked: "Needs input",
-        review: "Needs review",
+        review: "New result",
+        finished: "Finished",
         unknown: "Check Herdr",
       };
       return (
@@ -134,13 +136,13 @@ export function Tasks({
           <button
             className="agent-status"
             data-status={state}
-            title="Open in Herdr"
+            title={state === "review" ? "Open in Herdr and mark as seen" : "Open in Herdr"}
             disabled={!space}
-            onClick={() => void open(t.run!.sessionId)}
+            onClick={() => void open(t.run!.sessionId, state === "review" ? t.run!.id : undefined)}
           >
             {state ? labels[state] : "Checking…"}
           </button>
-          {(state === "review" || state === "unknown") && selected !== "me" && (
+          {(state === "review" || state === "finished" || state === "unknown") && selected !== "me" && (
             <button
               title="Run again"
               aria-label={"Run again " + t.title}
@@ -296,7 +298,19 @@ export function Tasks({
       },
     };
   }
+  const today = new Date();
+  function stamp(label: string, timestamp?: number) {
+    if (timestamp === undefined) return null;
+    const date = new Date(timestamp);
+    if (!Number.isFinite(date.getTime())) return null;
+    return (
+      <time dateTime={date.toISOString()} title={label + " · " + date.toLocaleString()}>
+        {label} {noteDate(date, today)}
+      </time>
+    );
+  }
   function row(t: Task) {
+    const timing = t.run && timings[t.run.id];
     return (
       <div
         key={t.id}
@@ -319,7 +333,7 @@ export function Tasks({
           checked={t.done}
           disabled={busy || active(t)}
           onChange={() =>
-            void save(change({ ...t, done: !t.done }), t.done ? "Task restored" : "Task completed")
+            void save(change(toggleTask(t)), t.done ? "Task restored" : "Task completed")
           }
         />
         <div className="task-copy">
@@ -333,6 +347,13 @@ export function Tasks({
           </button>
           {t.source && !t.description.startsWith(t.source) && <small>{t.source}</small>}
           {t.description && <NoteBody body={t.description} />}
+          {(timing?.startedAt || timing?.repliedAt || timing?.observedAt || t.completedAt) && (
+            <div className="task-times">
+              {stamp("Started", timing?.startedAt)}
+              {timing?.repliedAt ? stamp("Replied", timing.repliedAt) : stamp("Ended by", timing?.observedAt)}
+              {stamp("Completed", t.completedAt)}
+            </div>
+          )}
         </div>
         {assignee(t)}
         {controls(t)}

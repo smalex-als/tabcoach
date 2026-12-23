@@ -25,7 +25,8 @@ type Session = {
   title: string;
   created: number;
 };
-export type RunState = "working" | "blocked" | "unknown" | "review";
+export type RunTiming = { startedAt?: number; repliedAt?: number; observedAt?: number };
+export type RunState = "working" | "blocked" | "unknown" | "review" | "finished";
 type Context = Awaited<ReturnType<typeof collectContext>>;
 type Edit =
   | { action: "rename"; id: string; title: string }
@@ -55,14 +56,14 @@ type Action =
       context?: Context;
       spaceName: string;
     }
-  | { action: "open"; id: string; spaceName: string; context?: Context };
+  | { action: "open"; id: string; runId?: string; spaceName: string; context?: Context };
 
 export async function request(space: string, action: Action) {
   const result = await chrome.runtime.sendMessage({ type: "tabcoach:agent", request: { space, ...action } });
   if (!result?.ok) throw new Error(result?.error || "Could not reach the TabCoach server.");
   if (action.action === "create" && result.session?.profile !== action.profile)
     throw new Error("Agent profile not confirmed. Update and restart the TabCoach server before launching.");
-  return result as { sessions: Session[]; session: Session; states: Record<string, RunState>; reply: Reply | null };
+  return result as { sessions: Session[]; session: Session; states: Record<string, RunState>; timings?: Record<string, RunTiming>; reply: Reply | null };
 }
 
 export async function listAssignees(space: string) {

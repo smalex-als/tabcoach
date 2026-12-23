@@ -3,6 +3,7 @@ export type Task = {
   title: string;
   description: string;
   done: boolean;
+  completedAt?: number;
   run?: { id: string; sessionId: string };
   assignee: string;
   agentSeed?: string;
@@ -12,6 +13,10 @@ export type Board = { revision: string; tasks: Task[] };
 
 export function newTask(): Task {
   return { id: crypto.randomUUID(), title: "", description: "", done: false, assignee: "me" };
+}
+
+export function toggleTask(task: Task): Task {
+  return { ...task, done: !task.done, completedAt: task.done ? undefined : Date.now() };
 }
 
 export function newAgentProfile(value: string) {
@@ -55,6 +60,7 @@ export function readBoard(value: unknown): Board {
   for (const task of tasks) {
     check(task);
     if (typeof task.description !== "string" || typeof task.done !== "boolean" ||
+        (task.completedAt !== undefined && !Number.isFinite(task.completedAt)) ||
         typeof task.assignee !== "string" || !task.assignee ||
         (task.source !== undefined && typeof task.source !== "string") ||
         (task.run !== undefined && (typeof task.run?.id !== "string" || typeof task.run?.sessionId !== "string")))

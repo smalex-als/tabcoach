@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { request, spaceId, type RunState } from "./Agents.tsx";
+import { request, spaceId, type RunState, type RunTiming } from "./Agents.tsx";
 import { key, tasksKey, type Page } from "./browser.ts";
 import { collectContext } from "./context.ts";
 import type { Link } from "./model.ts";
 import { bindAgent, newAgentProfile, readBoard, type Task } from "./taskModel.ts";
 
 export function useRunStates(space: string | undefined, runIds: string, refresh: number) {
+  const [timings, setTimings] = useState<Record<string, RunTiming>>({});
   const [states, setStates] = useState<Record<string, RunState | "missing">>({});
   useEffect(() => {
     if (!space || !runIds) return;
@@ -17,7 +18,10 @@ export function useRunStates(space: string | undefined, runIds: string, refresh:
       pending = true;
       try {
         const result = await request(space!, { action: "runs", runIds: ids });
-        if (active) setStates(Object.fromEntries(ids.map((id) => [id, result.states[id] ?? "missing"])));
+        if (active) {
+          setStates(Object.fromEntries(ids.map((id) => [id, result.states[id] ?? "missing"])));
+          setTimings(result.timings ?? {});
+        }
       } catch {
         if (active) setStates(Object.fromEntries(ids.map((id) => [id, "unknown"])));
       } finally {
@@ -33,7 +37,7 @@ export function useRunStates(space: string | undefined, runIds: string, refresh:
       document.removeEventListener("visibilitychange", load);
     };
   }, [space, runIds, refresh]);
-  return states;
+  return { states, timings };
 }
 
 export async function runTask(

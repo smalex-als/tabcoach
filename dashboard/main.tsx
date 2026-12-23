@@ -1,3 +1,5 @@
+import { ArchivePreview } from "./ArchivePreview.tsx";
+import { SpaceStatusButton, SpaceSummary } from "./SpaceStatus.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Agents, useAgentStatuses, AgentBadge } from "./Agents.tsx";
 import { Tasks, useBoard } from "./Tasks.tsx";
@@ -59,7 +61,8 @@ import { moveProject, canOpen, nameOf, snapshot, type Link, type Project } from 
 import { SpaceSwitcher, colors } from "./SpaceSwitcher.tsx";
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const views = ["Tabs", "Resources", "History"] as const;
-type View = (typeof views)[number] | "Notes" | "Tasks" | "Agents";
+const projectViews = ["Tabs", "Tasks", "Agents", "Notes", "Resources", "History"] as const;
+type View = (typeof projectViews)[number];
 const empty: Data = {
   paired: false,
   backups: new Map(),
@@ -114,6 +117,7 @@ function Site({ link, tabId }: { link: Link & { favIconUrl?: string }; tabId?: n
 }
 
 function Dashboard() {
+  const [previewName, setPreviewName] = useState("");
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [data, setData] = useState(empty);
   const [name, select] = useState("");
@@ -244,6 +248,12 @@ function Dashboard() {
       if (!live.has(id)) tabIcons.delete(id);
     }
   }, [pages]);
+  const preview = archived.find((p) => p.name === previewName);
+  function archive(p: Project) {
+    void run(async () => {
+      if ((await archiveSpace(p.name)) && name === p.name) navigate("");
+    });
+  }
   function removeSpace(p: Project) {
     if (
       !confirm(
@@ -293,6 +303,16 @@ function Dashboard() {
   const dragged = pages.find((t) => t.id === dragId && !t.pinned);
   const canDrop = (target: Project) => !busy && dragged && dragged.name !== target.name;
   const project = projects.find((p) => p.name === name);
+  const [lastTick, tick] = useState(0);
+  useEffect(() => {
+    const now = Date.now();
+    const next = Math.min(
+      ...projects.map((p) => p.status?.reminder?.when ?? Infinity).filter((t) => t > now),
+    );
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(() => tick(Date.now()), Math.min(next - now + 1, 2147483647));
+    return () => clearTimeout(timer);
+  }, [projects, lastTick]);
   const board = useBoard(project?.name);
   const view =
     !project && (selectedView === "Tasks" || selectedView === "Notes" || selectedView === "Agents")
@@ -327,7 +347,12 @@ function Dashboard() {
     .flatMap(history)
     .filter((h) => h.links.some((l) => matches({ ...l, name: h.owner.name })))
     .sort((a, b) => b.when - a.when);
-  const counts = { Tabs: visible.length, Resources: saved.length, History: sessions.length };
+  const counts: Partial<Record<View, number>> = {
+    Tabs: visible.length,
+    Tasks: board.value ? taskCount(board.value) : undefined,
+    Resources: saved.length,
+    History: sessions.length,
+  };
   function create(raw: string, color: string) {
     const title = nameOf(raw);
     if (
@@ -460,6 +485,7 @@ function Dashboard() {
                 <span>
                   {p.name}
                   <AgentBadge statuses={statuses[data.agentSpaces.get(p.name) ?? ""]} />
+                  <SpaceSummary status={p.status} />
                 </span>
                 {tabCount(p)}
               </button>
@@ -485,20 +511,15 @@ function Dashboard() {
                 {archived.map((p) => (
                   <button
                     key={p.name}
-                    aria-disabled={busy}
-                    title={"Restore " + p.name}
+                    disabled={busy}
+                    aria-haspopup="dialog"
+                    title={"Preview " + p.name}
                     onContextMenu={(e) => openMenu(e, p)}
-                    onClick={() =>
-                      run(async () => {
-                        await restoreSpace(p.name);
-                        navigate(p.name);
-                      })
-                    }
+                    onClick={() => setPreviewName(p.name)}
                   >
                     <em style={{ background: colors[p.color] }} />
                     <span>{p.name}</span>
                     <small>{p.archive?.links.length}</small>
-                    <RotateCcw />
                   </button>
                 ))}
               </details>
@@ -587,17 +608,22 @@ function Dashboard() {
         </div>
         <article>
           <div className="heading">
-            <h1>
-              {project && <em style={{ background: colors[project.color] }} />}
-              {project?.name || "Overview"}
-            </h1>
+            <div className="space-heading">
+              <h1>
+                {project && <em style={{ background: colors[project.color] }} />}
+                {project?.name || "Overview"}
+              </h1>
+              {project && <SpaceStatusButton key={project.name} project={project} />}
+            </div>
             {project && (
               <button
-                title="Remove space, notes and session history"
+                className="outline"
+                title="Archive space and close its tabs"
                 disabled={busy}
-                onClick={() => removeSpace(project)}
+                onClick={() => archive(project)}
               >
-                <Trash2 />
+                <Archive />
+                Archive
               </button>
             )}
             {project && (
@@ -627,19 +653,12 @@ function Dashboard() {
             </button>
           </div>
           <div className="views">
-            {views.map((v) => (
+            {(project ? projectViews : views).map((v) => (
               <button key={v} className={view === v ? "chosen" : ""} onClick={() => setView(v)}>
                 {v}
-                <small>{counts[v]}</small>
+                {counts[v] !== undefined && <small>{counts[v]}</small>}
               </button>
             ))}
-            {project &&
-              (["Notes", "Tasks", "Agents"] as const).map((v) => (
-                <button key={v} className={view === v ? "chosen" : ""} onClick={() => setView(v)}>
-                  {v}
-                  {v === "Tasks" && board.value && <small>{taskCount(board.value)}</small>}
-                </button>
-              ))}
           </div>
           {data.saveError && <p role="alert">Autosave failed. {data.saveError}</p>}
           {error && (
@@ -872,16 +891,27 @@ function Dashboard() {
             ))}
         </article>
       </main>
+      {preview && (
+        <ArchivePreview
+          key={preview.name}
+          project={preview}
+          resources={resources.filter((r) => r.name === preview.name)}
+          close={() => setPreviewName("")}
+          restore={() => {
+            setPreviewName("");
+            void run(async () => {
+              await restoreSpace(preview.name);
+              navigate(preview.name);
+            });
+          }}
+        />
+      )}
       {menu && (
         <SpaceMenu
           target={menu}
           close={() => setMenu(null)}
           remove={() => removeSpace(menu.project)}
-          archive={() =>
-            run(async () => {
-              if ((await archiveSpace(menu.project.name)) && name === menu.project.name) navigate("");
-            })
-          }
+          archive={() => archive(menu.project)}
           edit={(title, color) =>
             run(async () => {
               await editSpace(menu.project.name, title, color);

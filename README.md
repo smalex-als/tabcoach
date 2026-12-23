@@ -1,9 +1,9 @@
 # Tabcoach
 
-Tabcoach can run as a Chrome extension by itself, with an optional local server for logs, stats, and desktop app launching:
+Tabcoach can run as a Chrome extension by itself, with an optional local server for logs, stats, and agents.
 
 - a Chrome extension that reads open tabs and provides the tab switcher
-- an optional local TypeScript server that receives tab snapshots, records tab switch activity, and launches desktop apps
+- an optional local TypeScript server that receives tab snapshots, records tab switch activity, and connects the dashboard to agents
 
 ## What It Does
 
@@ -55,9 +55,10 @@ Dashboard is pinned first in the window across spaces and All tabs. It runs with
 - **Resources** reads Chrome bookmarks under `Tabcoach/<group name>`. Use the trash icon in Resources to remove a single Chrome bookmark after confirmation. Open tabs and copies in other folders stay in place.
 - **Notes** stores separate notes in each space. Use **Add note** or **Note section** to create a note. New notes show their creation date and local time. Use **Set date** for older notes without a timestamp. The pencil opens the editor. Only **Save note** changes stored text. Deletion asks for confirmation. **Undo** reverts the last edit or deletion while the Notes view stays open. Existing plain text appears as **Space notes**. Links and email addresses remain clickable, and search covers section names, titles and bodies. All saved notes follow the space through renaming and archiving and are included in its agent context.
 - **Tasks** stores a local checklist per space. Click **Add task** to open the editor. Each task defaults to **Me**. Choose another **Assignee** if needed. Saving does not run the agent. Press Enter in the title field to save, or add a description and click **Save**. Click a title to edit its description and links. Drag open tasks to reorder them. Clear the search to reorder. Check a task to move it to **Completed** and uncheck to restore. **Undo** reverses the latest change while Tasks is open.
+  - **Started** records the latest confirmed run. **Replied** is the first final answer to that specific assignment in local Codex or Claude history, including a reply that asks a question. Follow-up messages do not change it. **Needs input** means the active run is waiting. When only Herdr reports the end, **Ended by** shows when TabCoach first observed it. **Completed** records when you checked the task. Unchecking clears that time. Hover over a timestamp for the full local date and time.
   - **Apply workflow** adds tasks to the list for an open Jira ticket or a custom task. The plan and implementation share an agent. Uncheck **Include planning** to go straight to implementation. Start each agent step with **Run** and review the result yourself. **Undo** removes the newly added tasks before further changes.
   - Choose **Me**, **New codex**, **New codex2**, **New claude** or an existing agent from this space. Assignments stay with each task when reordering. Choosing a new agent creates a session on the first **Run**. New sessions use the most recently created agent’s directory in this space or the default space folder.
-  - **Run** saves the title, description and current space context to a separate local file under `.tabcoach/` and asks the selected agent in Herdr to execute it. Each run has its own file and delivery record. A busy agent will not receive a queued prompt. Click the status to open Herdr. **Needs review** means Herdr observed a start and a later completion in that terminal, not that the result has been verified. Herdr does not identify individual turns. Avoid sending other prompts in the same session during a run. If delivery or completion is unclear, check Herdr before using **Run again**. Only checking the task moves it to Completed.
+  - **Run** saves the title, description and current space context to a separate local file under `.tabcoach/` and asks the selected agent in Herdr to execute it. Each run has its own file and delivery record. A busy agent will not receive a queued prompt. Only the latest accepted run per agent can show **New result** when Herdr reports completion. Click it to open Herdr and clear the highlight. Earlier results and results you opened show **Finished**. This describes the agent run, without verifying the work. Herdr does not identify individual turns. Avoid sending other prompts in the same session during a run. If delivery or completion is unclear, check Herdr before using **Run again**. Only checking the task moves it to Completed.
 - **Agents** opens Codex and Claude Code sessions in a running [Herdr](https://herdr.dev/tui/docs/cli-reference/) session. Start Herdr in your terminal, enable the local TabCoach server and make sure `herdr` and the chosen CLI (`codex` or `claude`) are on its PATH. For a named Herdr session, set `TABCOACH_HERDR_SESSION` on the server. The default uses the local Herdr CLI configuration.
   - Click **New agent**. Enter a folder (absolute path or `~/...`) or leave it blank for a dedicated folder under `~/TabCoach`. Missing folders are created automatically. Choose **codex** (`~/.codex`), **codex2** (`~/.codex-second`) or **claude**, optionally name the agent and click **Create agent**. For Codex the server sets `CODEX_HOME` directly and remembers the profile for each session. Older sessions keep using the server’s environment. Each space gets its own Herdr workspace and each task gets a tab. **Open** focuses the running agent or resumes the saved conversation. On macOS, TabCoach can bring an existing Ghostty instance forward. It never launches a terminal window. Check Herdr for login, trust or approval prompts. Status refreshes every five seconds while Agents is visible.
   - TabCoach launches Codex with `codex resume --approve-for-me` for automatic approval review with workspace write access. Use a Codex CLI version that supports this flag. Running agents retain their original permissions until you exit Codex and reopen the session from TabCoach. Login, trust and task clarification prompts may still need your input.
@@ -72,7 +73,7 @@ Dashboard is pinned first in the window across spaces and All tabs. It runs with
 - **Autosave** keeps the last 10 versions of each space locally, including web URLs, blank new tabs and tab order. After restarting Chrome or closing the companion window, select a space from Dashboard or the keyboard picker to reopen its pages. The ↻ count shows the latest backup when no live tabs are visible. TabCoach skips archived spaces and avoids reopening groups already present in Chrome. Closing the last tab yourself while its window remains open leaves the space empty. Use **History → Restore** to reopen missing web pages from an older version. Ungrouped tabs, private windows and unsaved page edits are excluded.
 - **Save session** records all HTTP(S) tab titles and URLs in the space, including tabs hidden by search. **History** keeps the latest 20 manual snapshots per space in extension-local storage. Restore opens missing URLs in the matching group without closing other tabs. It does not restore form contents or page state.
 - Right-click a space to rename it, change its color, archive it or delete it. Rename updates the matching Chrome group and Tabcoach bookmark folder.
-- **Archive** saves the current tab URLs separately from session history, then closes those tabs after confirmation. Save any edits first. Only HTTP(S) and blank new tabs can be archived. Expand **Archived** in the sidebar and click a space to restore it. Archived spaces are hidden from the keyboard switcher.
+- **Archive** saves the current tab URLs separately from session history, then closes those tabs after confirmation. Save any edits first. Only HTTP(S) and blank new tabs can be archived. Use **Archive** in the space header or right-click menu. Expand **Archived** in the sidebar and click a space to preview its tabs, tasks, notes, resources and saved sessions without opening any tabs. Choose **Restore space** to reopen its tabs and return it to the active list. Archived spaces are hidden from the keyboard switcher.
 - **Delete** removes the space and its saved sessions and archive, while preserving open Chrome tabs, groups and bookmarks.
 
 ### Workflow templates
@@ -97,7 +98,7 @@ The heading names the workflow. Each step starts with a second-level heading and
 
 ## Run The Local Server
 
-The extension works without this process. Run the server only when you want JSONL logs, the stats page, or desktop app launcher buttons.
+The extension works without this process. Run the server for JSONL logs, statistics, AI grouping, and agents.
 
 Development:
 
@@ -118,7 +119,6 @@ Server defaults:
 - `PORT`: `3847`
 - `TAB_SWITCH_LOG_PATH`: `tab-switch-log.jsonl`
 - `TAB_EVENT_LOG_PATH`: `tabcoach-events.jsonl`
-- `DESKTOP_APPS_JSON`: optional desktop app allowlist, defaults to Obsidian, iTerm, IntelliJ IDEA, WebStorm, and PyCharm when unset; set to `[]` to disable desktop app buttons
 - `OPENAI_API_KEY`: required for AI tab grouping, unset by default
 - `OPENAI_MODEL`: `gpt-5.6-luna`
 - `OPENAI_BASE_URL`: `https://api.openai.com/v1`
@@ -156,13 +156,12 @@ The extension will:
 - Dashboard, the space picker and Quick View handle all ten digits directly. For regular pages, Chrome keeps existing jump shortcuts. Check **Toggle Dashboard and last active tab** and **Switch to space 1–9 in sidebar order** in `chrome://extensions/shortcuts`. New installs suggest Ctrl+0 and Ctrl+1 alongside the space picker and previous-tab commands. Assign the remaining digits manually. Old saved numeric bookmarks are ignored.
 - store bookmarks under `Tabcoach/<tab group name>` to keep saved tabs organized
 - show optional app bookmark buttons that open a configured URL in the currently selected tab group
-- show desktop app launcher buttons at the bottom of the Quick View popup when the local server is enabled; by default, the `iTerm`, `IntelliJ IDEA`, `Obsidian`, and `WebStorm` buttons ask the local server to run `open -a` for those apps
 - show optional space launch buttons that open configured URLs as a new Chrome tab group
 - keep a per-window activation history and expose previous/next history commands for jumping backward and forward between recently active tabs in the same window
 - show a tab movement statistics page from extension options, backed by the local tab switch log
 
 Extension settings are available from `chrome://extensions` -> `Tabcoach` -> `Details` -> `Extension options`.
-Turn off `Use local server integration` to run the extension without `npm run dev`; server-backed stats, JSONL logging, and desktop app launcher buttons are disabled in that mode.
+Turn off `Use local server integration` to run the extension without `npm run dev`; this disables server-backed stats, JSONL logging, AI grouping, and agents.
 Settings include an option to open the space and tab switchers as a left-side window next to the current Chrome window. In left-side mode, selecting a tab keeps the switcher open while focus moves to the selected tab.
 Settings also include an option to show or hide the right indent for recently active tabs inside tab groups.
 Use the `Stats` button in extension options to open tab movement statistics.
@@ -216,21 +215,7 @@ A tab opened from a grouped tab inherits that group from Chrome. Such a tab is s
 
 The same decision is available on demand: right-click a tab in the Quick View popup and choose `Suggest group (AI)`. That path shows errors in the popup itself, which makes it the quickest way to check that the server and key are wired up.
 
-## Desktop App Launcher
-
-When local server integration is enabled, the Quick View popup loads desktop app buttons from `GET /api/desktop-apps` and launches them through `POST /api/desktop-apps/launch`.
-
-Default allowlist:
-
-```json
-[{"id":"obsidian","label":"Obsidian","macAppName":"Obsidian"},{"id":"iterm","label":"iTerm","macAppName":"iTerm"},{"id":"intellij-idea","label":"IntelliJ IDEA","macAppName":"IntelliJ IDEA"},{"id":"webstorm","label":"WebStorm","macAppName":"WebStorm"},{"id":"pycharm","label":"PyCharm","macAppName":"PyCharm"}]
-```
-
-To add more macOS apps, start the server with `DESKTOP_APPS_JSON`:
-
-```bash
-DESKTOP_APPS_JSON='[{"id":"obsidian","label":"Obsidian","macAppName":"Obsidian"},{"id":"iterm","label":"iTerm","macAppName":"iTerm"},{"id":"intellij-idea","label":"IntelliJ IDEA","macAppName":"IntelliJ IDEA"},{"id":"webstorm","label":"WebStorm","macAppName":"WebStorm"},{"id":"pycharm","label":"PyCharm","macAppName":"PyCharm"},{"id":"notes","label":"Notes","macAppName":"Notes"}]' npm run dev
-```
+## Space launch groups
 
 Space launch groups can be configured from extension options as JSON:
 

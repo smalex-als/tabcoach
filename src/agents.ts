@@ -8,7 +8,7 @@ import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { listWorkflows, saveWorkflow } from "./workflows.js";
 import { renderContext } from "./jira.js";
-import { codexHome, type AgentProfile } from "./agentHistory.js";
+import { codexHome, runTimings, type AgentProfile, type RunTiming } from "./agentHistory.js";
 import { openTask, taskStatuses, sendAssignment, readRunStates, type Receipt } from "./herdr.js";
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -20,6 +20,8 @@ type Session = {
   profile?: AgentProfile;
   requestId?: string;
   removed?: boolean;
+  // Only the latest accepted run can draw attention in this conversation.
+  pendingRunId?: string;
 };
 
 export function agentRequestAllowed(request: IncomingMessage) {
@@ -193,7 +195,7 @@ async function spaceStatuses(spaces: unknown) {
 const mutations = new Map<string, Promise<unknown>>();
 
 export async function agentAction(input: unknown) {
-  const { space, action, spaces } = (input ?? {}) as Record<string, unknown>;
+  const { space, action, spaces, runId } = (input ?? {}) as Record<string, unknown>;
   if (action === "agentTabs") {
     const { sessions } = input as { sessions: { id: string; space: string; since: number }[] };
     if (!Array.isArray(sessions) || sessions.length > 100) throw new Error("Invalid sessions.");
@@ -222,7 +224,9 @@ export async function agentAction(input: unknown) {
     if (session.removed) throw new Error("Agent already removed.");
     return { reply: await latestReply(session) };
   }
-  if (action === "list" || action === "open" || action === "runs") return performAction(input);
+  // Opening a result also acknowledges it. Serialize that update with launches and renames.
+  if (action === "list" || action === "runs" || (action === "open" && runId === undefined))
+    return performAction(input);
   if (action === "run" && mutations.has(space))
     throw new Error("Another operation is in progress. Retry when it finishes.");
   const previous = mutations.get(space) ?? Promise.resolve();
@@ -280,12 +284,38 @@ async function performAction(input: unknown) {
       const saved = await receipt(token);
       if (saved) receipts[token] = saved;
     }
-    const states = await readRunStates(receipts);
-    for (const [token, saved] of Object.entries(receipts)) {
-      if (states[token] === "review" && saved.state !== "review")
-        await save("run-" + token, { ...saved, state: "review" });
+    const sessions = new Map<string, Session>();
+    const pending = new Set<string>();
+    for (const id of new Set(Object.values(receipts).map((r) => r.sessionId))) {
+      if (!uuid.test(id)) continue;
+      const session = await loadSession(folder, id).catch(() => undefined);
+      if (!session || session.removed) continue;
+      sessions.set(id, session);
+      if (session.pendingRunId) pending.add(session.pendingRunId);
     }
-    return { states };
+    const states: Record<string, string> = await readRunStates(receipts, pending);
+    const timings: Record<string, RunTiming> = {};
+    const histories = new Map<string, Map<string, RunTiming> | undefined>();
+    for (const [token, saved] of Object.entries(receipts)) {
+      if (saved.state !== "review" && saved.state !== "accepted") continue;
+      const session = sessions.get(saved.sessionId);
+      const timing: RunTiming = { startedAt: saved.startedAt, repliedAt: saved.repliedAt, observedAt: saved.observedAt };
+      timings[token] = timing;
+      if (states[token] === "working" || states[token] === "blocked") continue;
+      if (session && !timing.repliedAt) {
+        if (!histories.has(session.id))
+          histories.set(session.id, await runTimings(session).catch(() => undefined));
+        const turn = histories.get(session.id)?.get(token);
+        if (turn) Object.assign(timing, turn);
+      }
+      if (states[token] !== "review" && !timing.repliedAt) continue;
+      if (timing.repliedAt) delete timing.observedAt;
+      else if (saved.state !== "review") timing.observedAt = Date.now();
+      if (saved.state !== "review" || timing.repliedAt !== saved.repliedAt || timing.startedAt !== saved.startedAt)
+        await save("run-" + token, { ...saved, ...timing, observedAt: timing.observedAt, state: "review" });
+      states[token] = session?.pendingRunId === token ? "review" : "finished";
+    }
+    return { states, timings };
   }
   if (action === "list") {
     const sessions = await activeSessions(folder);
@@ -388,8 +418,13 @@ async function performAction(input: unknown) {
             .slice(0, 100)
         : "";
     await openTask(space, label || "TabCoach", folder, session, action === "open");
-    if (action === "run" && typeof runId === "string")
+    if (action === "run" && typeof runId === "string") {
       await sendAssignment(id, runId, (r) => save("run-" + runId, r), session.profile);
+      await save(id, { ...session, pendingRunId: runId });
+    } else if (action === "open" && typeof runId === "string" && runId === session.pendingRunId) {
+      delete session.pendingRunId;
+      await save(id, session);
+    }
     return {};
   }
   throw new Error("Invalid agent action.");
